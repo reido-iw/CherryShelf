@@ -1,0 +1,33 @@
+# Once a day, one machine reads Delicious Fruit and Fangame Archive for everybody.
+# Every Cherry Shelf downloads the result from the "data" release instead of asking the sites itself.
+name: data
+on:
+  schedule:
+    - cron: "17 18 * * *"   # 03:17 in Japan
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: data
+jobs:
+  feed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Get yesterday's list
+        run: |
+          gh release view data > /dev/null
+          gh release download data --pattern "feed.json.gz" --dir prev
+      - name: Read what is new
+        run: python tools/make_feed.py --prev prev --out out
+      - name: Publish
+        run: |
+          gh release upload data out/feed.json.gz --clobber
+          gh release upload data out/feed.json --clobber

@@ -1,0 +1,88 @@
+"""Client for the Fangame Archive API at fangame-archive.com.
+
+One request returns the whole catalog (about 21,000 games, ~14 MB). Every entry
+names its Delicious Fruit id in "source" when it has one, so DF pages link to
+their archive copy without guessing by name.
+"""
+
+import json
+import re
+from urllib.error import HTTPError
+from urllib.parse import urlsplit
+from urllib.request import Request, urlopen
+
+from . import USER_AGENT
+
+API = "https://fangame-archive.com/api"
+ARCHIVE_FILE_HOST = "file.fangame-archive.com"
+_ARCHIVE_EXT = re.compile(r"\.(zip|rar|7z|lzh|exe|gmk|tar|gz)$", re.I)
+
+
+class FAError(RuntimeError):
+    pass
+
+
+def link_kind(url: str) -> str:
+    """"direct" when the URL downloads the game itself, "external" for a page, "" for none."""
+    url = (url or "").strip()
+    if not url:
+        return ""
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return "external"
+    if parts.scheme not in ("http", "https"):
+        return "external"
+    if parts.netloc.lower() == ARCHIVE_FILE_HOST or _ARCHIVE_EXT.search(parts.path):
+        return "direct"
+    return "external"
+
+
+def _int(value):
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def normalize_game(item: dict) -> dict:
+    df_id = wiki_id = None
+    for source in item.get("source") or []:
+        if not isinstance(source, dict):
+            continue
+        if source.get("type") == "df" and df_id is None:
+            df_id = _int(source.get("id"))
+        elif source.get("type") == "wiki" and wiki_id is None:
+            wiki_id = _int(source.get("id"))
+    return {
+        "id": int(item["id"]),
+        "df_id": df_id,
+        "wiki_id": wiki_id,
+        "title": " ".join(str(item.get("title") or "").split()),
+        "creator": str(item.get("creator") or "").strip(),
+        "url": str(item.get("url") or "").strip(),
+        "tags": [str(tag) for tag in item.get("tags") or [] if tag],
+        "engine": str(item.get("engine") or "").strip(),
+        "release_date": str(item.get("release_date") or "")[:10],
+        "file_size": int(item.get("file_size") or 0),
+        "screenshots": [str(s) for s in item.get("screenshots") or [] if isinstance(s, str) and s.startswith("http")],
+        "page_url": str(item.get("page_url") or "").strip(),
+    }
+
+
+def fetch_all(timeout: float = 180.0) -> list[dict]:
+    request = Request(f"{API}/all?limit=100000&offset=0",
+                      headers={"User-Agent": USER_AGENT, "Accept": "application/json"})
+    try:
+        with urlopen(request, timeout=timeout) as response:
+            data = json.load(response)
+    except HTTPError as exc:
+        exc.close()
+        raise FAError(f"Fangame Archive error {exc.code}") from None
+    except (OSError, ValueError) as exc:
+        raise FAError(f"Fangame Archive に接続できませんでした: {exc}") from exc
+    rows = data.get("results") if isinstance(data, dict) else None
+    if not isinstance(rows, list):
+        raise FAError("Fangame Archive から想定外の応答がありました")
+    return [normalize_game(row) for row in rows if isinstance(row, dict) and row.get("id") is not None
+            and (row.get("title") or "").strip()]
