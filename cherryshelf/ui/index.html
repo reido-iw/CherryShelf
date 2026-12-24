@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>Cherry Shelf</title>
+<script src="i18n.js"></script>
+<script src="theme.js"></script>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<!-- Title bar (the window has no system frame) -->
+<header class="titlebar" id="titlebar">
+  <div class="logo pywebview-drag-region">
+    <span class="logo-cherry" aria-hidden="true"></span>
+    <span class="wordmark"><b>Cherry</b><i>Shelf</i></span>
+  </div>
+  <div class="title-spacer pywebview-drag-region"></div>
+  <div class="title-tools">
+    <div class="sync-chip" id="sync-chip" hidden><span class="spinner" id="sync-spin"></span><span class="txt"></span></div>
+    <button class="btn small" id="public-back" data-no-i18n hidden>配布版の見た目を終わる</button>
+    <button class="bell" id="bell" data-tip="お知らせ" aria-label="お知らせ"></button>
+    <button class="account-chip" id="account-chip"></button>
+  </div>
+  <div class="win-controls">
+    <button class="win-btn" id="win-min" aria-label="最小化"></button>
+    <button class="win-btn" id="win-max" aria-label="最大化"></button>
+    <button class="win-btn close" id="win-close" aria-label="閉じる"></button>
+  </div>
+</header>
+
+<div class="shell">
+  <nav class="sidebar">
+    <button class="nav active" data-view="catalog"><span class="ico" data-icon="shelf"></span><span>カタログ</span></button>
+    <button class="nav" data-view="df"><span class="ico" data-icon="cherry"></span><span>Delicious Fruit</span></button>
+    <button class="nav" data-view="stats"><span class="ico" data-icon="chart"></span><span>統計</span></button>
+    <div class="side-recent" id="side-recent"></div>
+    <div class="nav-spacer"></div>
+    <button class="nav" data-view="admin" id="nav-admin" data-no-i18n hidden><span class="ico" data-icon="patch"></span><span>管理者用</span></button>
+    <button class="nav" data-view="help"><span class="ico" data-icon="help"></span><span>ヘルプ</span></button>
+    <button class="nav" data-view="settings"><span class="ico" data-icon="settings"></span><span>設定</span></button>
+    <div class="side-stats" id="side-stats"></div>
+  </nav>
+
+  <main class="panel">
+    <!-- Catalog -->
+    <section class="view active" id="view-catalog">
+      <div class="catalog-body">
+        <aside class="groups">
+          <button class="btn primary block" id="btn-add"><span data-icon="plus"></span>ゲームを追加</button>
+          <div class="groups-head"><span>フォルダ</span><button class="icon-btn small" id="btn-add-group" data-tip="フォルダを作る"><span data-icon="plus"></span></button></div>
+          <div id="group-list"></div>
+          <div class="groups-foot">
+            <div class="su-box">
+              <button class="su-open" id="btn-startup" data-tip="配信・練習ツールをまとめて起動するセット"><span data-icon="rocket"></span><span>起動セット</span></button>
+              <button class="icon-btn small" id="btn-startup-run" data-tip="まとめて起動"><span data-icon="play"></span></button>
+            </div>
+            <button class="foot-btn" id="btn-tree" data-tip="カタログフォルダの中身をそのまま表示"><span data-icon="folder"></span><span>実フォルダ</span></button>
+            <button class="foot-btn" id="btn-check" data-tip="消えたフォルダ・未登録のフォルダを探す"><span data-icon="refresh"></span><span>カタログの確認</span></button>
+          </div>
+        </aside>
+        <div class="catalog-main df-left" id="catalog-list-mode">
+          <div class="df-search">
+            <label class="search big"><span data-icon="search"></span><input type="search" id="catalog-q" placeholder="作品名・作者"></label>
+            <button class="icon-btn framed" id="catalog-filter-btn" data-tip="絞り込み"><span data-icon="filter"></span><b class="dot" id="catalog-filter-dot" hidden></b></button>
+          </div>
+          <div class="df-filters" id="catalog-filters" hidden>
+            <div class="frow"><span class="flabel">状態</span><div class="chips" id="catalog-chips"></div></div>
+            <div class="frow"><span class="flabel"><span class="heart">♥</span></span>
+              <div class="range"><input type="number" id="cf-rmin" min="0" max="10" step="0.5" placeholder="0"><span>–</span><input type="number" id="cf-rmax" min="0" max="10" step="0.5" placeholder="10"></div>
+              <span class="flabel" style="margin-left:14px"><span class="star">★</span></span>
+              <div class="range"><input type="number" id="cf-dmin" min="0" max="100" step="5" placeholder="0"><span>–</span><input type="number" id="cf-dmax" min="0" max="100" step="5" placeholder="100"></div></div>
+            <div class="frow"><span class="flabel">タグ</span><input type="text" class="plain" id="cf-tag" list="tag-list" placeholder="needle、avoidance…"><button class="link-btn" id="cf-reset">リセット</button></div>
+          </div>
+          <div class="df-bar">
+            <span class="count" id="catalog-count"></span>
+            <div class="sorter">
+              <select id="catalog-sort">
+                <option value="added">追加日</option>
+                <option value="title">名前</option>
+                <option value="release">リリース日</option>
+                <option value="rating">評価</option>
+                <option value="difficulty">難易度</option>
+                <option value="played">最終プレイ</option>
+                <option value="playtime">プレイ時間</option>
+              </select>
+              <button class="icon-btn dir-btn" id="catalog-dir"></button>
+              <button class="icon-btn" id="catalog-view"></button>
+            </div>
+          </div>
+          <div class="rows" id="catalog-list"></div>
+          <div class="selbar" id="selbar" hidden></div>
+        </div>
+        <aside class="detail" id="catalog-detail"></aside>
+        <div class="tree card" id="catalog-tree-mode" hidden>
+          <div class="crumbs" id="tree-crumbs"></div>
+          <div class="tree-list" id="tree-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Delicious Fruit: list on the left, the selected game on the right -->
+    <section class="view" id="view-df">
+      <div class="df-split">
+        <div class="df-left">
+          <div class="df-search">
+            <label class="search big"><span data-icon="search"></span><input type="search" id="df-q" placeholder="作品名・作者"></label>
+            <button class="icon-btn framed" id="df-filter-btn" data-tip="絞り込み"><span data-icon="filter"></span><b class="dot" id="df-filter-dot" hidden></b></button>
+            <button class="icon-btn framed accent" id="btn-random" data-tip="ランダム（Ctrl+R）"><span data-icon="dice"></span></button>
+          </div>
+          <div class="df-filters" id="df-filters" hidden>
+            <div class="frow"><span class="flabel">対象</span><div class="chips" id="f-scope"></div></div>
+            <div class="frow"><span class="flabel">クリア</span><div class="chips" id="f-clear"></div></div>
+            <div class="frow"><span class="flabel"><span class="heart">♥</span></span>
+              <div class="range"><input type="number" id="df-rmin" min="0" max="10" step="0.5" placeholder="0"><span>–</span><input type="number" id="df-rmax" min="0" max="10" step="0.5" placeholder="10"></div>
+              <span class="flabel" style="margin-left:14px"><span class="star">★</span></span>
+              <div class="range"><input type="number" id="df-dmin" min="0" max="100" step="5" placeholder="0"><span>–</span><input type="number" id="df-dmax" min="0" max="100" step="5" placeholder="100"></div></div>
+            <div class="frow"><span class="flabel">タグ</span><input type="text" class="plain" id="df-tag" list="tag-list" placeholder="needle、avoidance…"></div>
+            <div class="frow"><span class="flabel">DL</span><div class="chips" id="f-dl"></div><button class="link-btn" id="df-reset">リセット</button></div>
+          </div>
+          <div class="df-bar">
+            <span class="count" id="df-total"></span>
+            <div class="sorter">
+              <select id="df-sort">
+                <option value="date">リリース日</option>
+                <option value="rating">評価</option>
+                <option value="difficulty">難易度</option>
+                <option value="name">名前</option>
+                <option value="size">容量</option>
+              </select>
+              <button class="icon-btn dir-btn" id="df-dir"></button>
+              <button class="icon-btn" id="df-view"></button>
+            </div>
+          </div>
+          <datalist id="tag-list"></datalist>
+          <div class="rows" id="df-rows"></div>
+          <div class="pager" id="df-pager"></div>
+        </div>
+        <div class="df-right" id="df-pane"></div>
+      </div>
+    </section>
+
+    <!-- statistics -->
+    <section class="view" id="view-stats">
+      <div class="scroll" id="stats-body"></div>
+    </section>
+
+    <!-- maintainer (admin.js) -->
+    <section class="view" id="view-admin" data-no-i18n>
+      <div class="scroll" id="admin-body"></div>
+    </section>
+
+    <!-- help -->
+    <section class="view" id="view-help">
+      <div class="scroll" id="help-body"></div>
+    </section>
+
+    <!-- settings -->
+    <section class="view" id="view-settings">
+      <div class="scroll" id="settings-body"></div>
+    </section>
+  </main>
+</div>
+
+<!-- generic modal -->
+<div class="modal" id="modal" hidden>
+  <div class="modal-box" id="modal-box">
+    <header class="modal-head"><h2 id="modal-title"></h2><button class="icon-btn" data-close data-icon="close"></button></header>
+    <div class="modal-body" id="modal-body"></div>
+    <footer class="modal-foot" id="modal-foot"></footer>
+  </div>
+</div>
+
+<div class="ctx" id="ctx" hidden></div>
+<div class="lightbox" id="lightbox" hidden><img alt=""><div class="lb-actions"></div></div>
+<div class="drop-overlay" id="drop-overlay" hidden><div><span data-icon="download"></span><span id="drop-text">ドロップして登録</span></div></div>
+<div class="tip" id="tip" hidden></div>
+<div class="toasts" id="toasts"></div>
+<div class="tasks" id="tasks"></div>
+<div class="resize" data-edge="left"></div><div class="resize" data-edge="right"></div>
+<div class="resize" data-edge="top"></div><div class="resize" data-edge="bottom"></div>
+<div class="resize" data-edge="topleft"></div><div class="resize" data-edge="topright"></div>
+<div class="resize" data-edge="bottomleft"></div><div class="resize" data-edge="bottomright"></div>
+
+<script src="icons.js"></script>
+<script src="overlay.js"></script>
+<script src="pages.js"></script>
+<script src="admin.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

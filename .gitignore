@@ -1,0 +1,14 @@
+# the user's own things: never published
+/data/
+/Catalog/
+/Screenshots/
+/.claude/
+/notes/
+# made by the build
+/CherryShelf.exe
+/runtime/
+/dist/
+/cherryshelf/seed/
+/.build-venv/
+__pycache__/
+*.pyc
