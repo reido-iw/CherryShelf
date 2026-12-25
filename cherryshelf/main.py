@@ -60,13 +60,9 @@ def _before_show(window, saved: dict | None) -> None:
     winutil.enable_taskbar_minimize(hwnd)
     if saved and winutil.rect_on_screen(saved["x"], saved["y"], saved["w"], saved["h"]):
         winutil.set_window_rect(hwnd, saved["x"], saved["y"], max(saved["w"], 960), max(saved["h"], 620))
-
-
-def _shown(window, saved: dict | None) -> None:
     # first run, or closed while maximized: open maximized (inside the taskbar's work area)
     if saved is None or saved.get("max"):
-        winutil.fit_maximize_to_work_area(window.native)
-        window.maximize()
+        winutil.maximize(window.native)
 
 
 def _ui_bg() -> str:
@@ -186,7 +182,9 @@ def main() -> int:
     api._attach(window)
     saved = _load_placement()
     window.events.before_show += lambda: _before_show(window, saved)
-    window.events.shown += lambda: _shown(window, saved)
+    # the page draws the title bar, so it has to hear from Windows whether the window is maximized
+    window.events.maximized += lambda: api.win_tell_state()
+    window.events.restored += lambda: api.win_tell_state()
     window.events.closing += lambda: save_placement(window)
     window.events.loaded += lambda: _bind(window, api)
     webview.start(

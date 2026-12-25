@@ -20,6 +20,7 @@ const SPIN_SVG = (() => {
 const spinner = (big = false) => `<span class="spinner${big ? " big" : ""}">${SPIN_SVG}</span>`;
 
 // ---------------------------------------------------------------- formatting
+const num = (n) => Number(n).toLocaleString("en-US");  // 31,289
 const fmtDate = (s) => (s ? String(s).slice(0, 10).replaceAll("-", "/") : "—");
 function fmtSize(bytes) {
   if (!bytes) return "—";
@@ -55,6 +56,8 @@ function thumbHtml(url, cls = "thumb", stock = false) {
   if (!url) return `<div class="${cls} none"></div>`;
   return `<div class="${cls}${stock ? " stock" : ""}"><img loading="lazy" src="${esc(url)}" alt="" onload="this.classList.add('loaded')" onerror="this.parentNode.classList.add('none'); this.remove()"></div>`;
 }
+/** Inside a select: what is chosen, cut with … when long (an older WebView2 ignores it). */
+const CHOSEN = "<button><selectedcontent></selectedcontent></button>";
 const pct = (score) => score == null ? "" : `${Math.round(score * 100)}%`;
 const pctClass = (score) => score >= 0.93 ? "hi" : score >= 0.8 ? "mid" : "lo";
 
@@ -156,19 +159,49 @@ const S = {
 };
 
 // ---------------------------------------------------------------- window chrome
+function paintMaximized(on) {
+  document.body.classList.toggle("maximized", on);
+  $("#win-max").innerHTML = icon(on ? "restore" : "max");
+}
 function initWindow() {
   $("#win-min").innerHTML = icon("min");
   $("#win-max").innerHTML = icon("max");
   $("#win-close").innerHTML = icon("x");
   $("#win-min").onclick = () => api("win_minimize");
-  const toggleMax = async () => {
-    const maximized = await api("win_toggle_maximize");
-    document.body.classList.toggle("maximized", maximized);
-    $("#win-max").innerHTML = icon(maximized ? "restore" : "max");
-  };
+  const toggleMax = async () => paintMaximized(await api("win_toggle_maximize"));
+  api("win_is_maximized").then(paintMaximized).catch(() => {});
   $("#win-max").onclick = toggleMax;
   $$(".titlebar .pywebview-drag-region").forEach((el) => el.addEventListener("dblclick", toggleMax));
   $("#win-close").onclick = () => api("win_close");
+  // Dragging the title bar of a maximized window first gives it its normal size back. (pywebview's
+  // own dragging, stopped here, would push the full-size window around.)
+  $$(".titlebar .pywebview-drag-region").forEach((el) => el.addEventListener("mousedown", (ev) => {
+    if (!document.body.classList.contains("maximized")) return;
+    ev.stopPropagation();
+    if (ev.button !== 0) return;
+    const dpr = window.devicePixelRatio || 1;
+    let start = null, from = null, last = null, asked = false, busy = false;
+    const flush = async () => {
+      if (busy || !start || !last) return;
+      busy = true;
+      const e = last; last = null;
+      try { await window.pywebview.api.win_set_rect(Math.round(start.x + (e.x - from.x) * dpr), Math.round(start.y + (e.y - from.y) * dpr), start.w, start.h); } catch (_) { /* ignore */ }
+      busy = false;
+      flush();
+    };
+    const move = async (e) => {
+      last = { x: e.screenX, y: e.screenY };
+      if (!asked && Math.hypot(e.screenX - ev.screenX, e.screenY - ev.screenY) > 5) {
+        asked = true;
+        from = last;
+        start = await api("win_drag_restore", Math.round(from.x * dpr), Math.round(from.y * dpr), Math.round(ev.clientY * dpr));
+      }
+      flush();
+    };
+    const up = () => { window.removeEventListener("mousemove", move); window.removeEventListener("mouseup", up); };
+    window.addEventListener("mousemove", move);
+    window.addEventListener("mouseup", up);
+  }));
 
   // The window has no frame, so the edges are page elements that resize through Windows.
   $$(".resize").forEach((handle) => handle.addEventListener("mousedown", async (ev) => {
@@ -293,9 +326,10 @@ function openModal(title, body, foot = "", cls = "") {
   return $("#modal-body");
 }
 const closeModal = () => { $("#modal").hidden = true; $("#modal-body").innerHTML = ""; };
+/** danger: something is lost for good. Steps that can be taken back ask without the red. */
 function confirmModal(title, html, okLabel = "OK", danger = false) {
   return new Promise((resolve) => {
-    openModal(title, danger ? `<div class="warn-box">${icon("close")}<div>${html}</div></div>` : `<div style="line-height:1.7">${html}</div>`,
+    openModal(title, danger ? `<div class="warn-box">${icon("warn")}<div>${html}</div></div>` : `<div style="line-height:1.7">${html}</div>`,
       `<span></span><div style="display:flex;gap:8px"><button class="btn" id="cf-no">キャンセル</button><button class="btn ${danger ? "danger solid" : "primary"}" id="cf-yes">${esc(okLabel)}</button></div>`, "narrow");
     $("#cf-no").onclick = () => { closeModal(); resolve(false); };
     $("#cf-yes").onclick = () => { closeModal(); resolve(true); };
@@ -405,6 +439,7 @@ function endTask(id) {
 
 window.csEvent = (ev) => {
   switch (ev.type) {
+    case "window": paintMaximized(ev.maximized); break;
     case "sync": onSync(ev); break;
     case "register": onRegister(ev); break;
     case "download": onDownload(ev); break;
@@ -501,7 +536,7 @@ async function logout() {
   const n = S.state?.pending_marks || 0;
   const html = T("Delicious Fruitからログアウトします。もう一度ログインするまで、クリア・お気に入り・ブックマークは表示されません（Delicious Fruit側の記録は消えません）。")
     + (n ? `<br><b>${T("まだ送っていない印が{n}件あります。次に同じアカウントでログインしたときに送ります。", { n })}</b>` : "");
-  if (await confirmModal("ログアウト", html, "ログアウト", true)) await api("df_logout");
+  if (await confirmModal("ログアウト", html, "ログアウト")) await api("df_logout");
 }
 function startLogin() {
   api("df_login");
@@ -660,7 +695,7 @@ function bulkGroup(g) {
   const chosen = new Set(inGroup);
   const groupOf = (o) => S.groups.find((x) => x.id === o.group_id);
   const body = openModal(T("「{name}」に入れるゲーム", { name: g.name }), `
-    <div style="display:flex;gap:8px;margin-bottom:10px"><label class="search" style="flex:1"><span data-icon="search"></span><input type="search" id="bg-q" placeholder="検索"></label>
+    <div style="display:flex;gap:8px;margin-bottom:10px;align-items:center"><label class="search" style="flex:1"><span data-icon="search"></span><input type="search" id="bg-q" placeholder="検索"></label>
       <button class="btn small" id="bg-all">表示中をすべて選ぶ</button><button class="btn small" id="bg-none">すべて外す</button></div>
     <div class="pick-list" id="bg-list"></div>`,
     `<span class="hint" id="bg-n"></span><div style="display:flex;gap:8px"><button class="btn" data-close>キャンセル</button><button class="btn primary" id="bg-ok">保存</button></div>`, "narrow");
@@ -929,7 +964,7 @@ async function openUpdate(id) {
 
 async function removeOwned(ids) {
   const names = ids.map((i) => S.owned.find((o) => o.id === i)).filter(Boolean).map((o) => o.df_name || o.title);
-  if (!await confirmModal("カタログから外す", T("{what}をカタログから外します。<br><b>フォルダとセーブデータはディスクに残ります。</b>", { what: names.length > 1 ? T("{n}件", { n: names.length }) : `「${esc(names[0])}」` }), "外す", true)) return;
+  if (!await confirmModal("カタログから外す", T("{what}をカタログから外します。<br><b>フォルダとセーブデータはディスクに残ります。</b>", { what: names.length > 1 ? T("{n}件", { n: names.length }) : `「${esc(names[0])}」` }), "外す")) return;
   await api("remove_from_catalog", ids);
   S.picked.clear();
   refreshCatalog();
@@ -1047,7 +1082,7 @@ async function showOwnedDetail(id, animate = true) {
         <div class="stats">
           <div class="stat"><div class="v">${d.launches || 0}</div><div class="k">起動回数</div></div>
           <div class="stat"><div class="v">${fmtDuration(d.play_seconds)}</div><div class="k">プレイ時間</div></div>
-          <div class="stat" id="d-deaths" role="button" data-tip="${esc(T("全セーブデータの合計（最後に遊んだデータ：{n}）。クリックで直せます", { n: d.deaths ?? "—" }))}"><div class="v">${(d.deaths_total ?? d.deaths) != null ? (d.deaths_total ?? d.deaths) : "—"}</div><div class="k">総デス数</div></div>
+          <div class="stat" id="d-deaths" role="button" data-tip="${esc(T("全セーブデータの合計（最後に遊んだデータ：{n}）。クリックで直せます", { n: d.deaths != null ? num(d.deaths) : "—" }))}"><div class="v">${(d.deaths_total ?? d.deaths) != null ? num(d.deaths_total ?? d.deaths) : "—"}</div><div class="k">総デス数</div></div>
           <div class="stat"><div class="v">${d.last_played ? fmtDate(d.last_played) : "—"}</div><div class="k">最終プレイ</div></div>
         </div>
         <button class="btn play big wide" id="d-play"${d.exe_ok ? "" : " disabled"}>${icon("play")}プレイ</button>
@@ -1075,7 +1110,7 @@ async function showOwnedDetail(id, animate = true) {
       <div class="d-col">
         <div class="section"><div class="section-title">クリア記録</div>
           ${rec.cleared_at ? `<div class="rec-box">${rec.shot && d.shots.some((x) => x.name === rec.shot) ? `<div class="my-shot rec-shot" data-shot="${esc(rec.shot)}"></div>` : ""}
-              <div class="rec-main"><b>${icon("check")}${fmtDate(rec.cleared_at)}</b><span>${[rec.deaths != null ? T("{n}デス", { n: rec.deaths }) : "", esc(rec.time || "")].filter(Boolean).join(" ・ ")}</span></div>
+              <div class="rec-main"><b>${icon("check")}${fmtDate(rec.cleared_at)}</b><span>${[rec.deaths != null ? T("{n}デス", { n: num(rec.deaths) }) : "", esc(rec.time || "")].filter(Boolean).join(" ・ ")}</span></div>
               <div class="rec-btns">${rec.video ? `<button class="btn small" id="rec-video">${icon("external")}動画</button>` : ""}<button class="btn small ghost" id="rec-edit">${icon("edit")}編集</button></div></div>`
             : `<button class="btn small" id="rec-edit">${icon("check")}クリア記録を付ける</button>`}</div>
         <div class="section memo-section"><div class="section-title">メモ<span class="grow"></span><span id="d-memo-state"></span></div>
@@ -1094,13 +1129,13 @@ async function showOwnedDetail(id, animate = true) {
           <button class="select-like" id="d-group">${(() => { const g = S.groups.find((x) => x.id === d.group_id);
             return g ? `<i class="sw" style="background:${esc(g.color)}"></i>${esc(g.name)}` : `<i class="sw none"></i>未分類`; })()}${icon("down")}</button></div>
         <div class="section"><div class="section-title">起動するexe</div>
-          ${d.exes.length ? `<select id="d-exe">${d.exes.map((e) => `<option${e === d.exe ? " selected" : ""}>${esc(e)}</option>`).join("")}</select>` : `<div class="hint">exeが見つかりません</div>`}
+          ${d.exes.length ? `<select id="d-exe">${CHOSEN}${d.exes.map((e) => `<option${e === d.exe ? " selected" : ""}>${esc(e)}</option>`).join("")}</select>` : `<div class="hint">exeが見つかりません</div>`}
           <div class="exe-row"><span class="hint">${patchText}</span><button class="btn small" id="d-update"${d.exists ? "" : " disabled"} data-tip="ダウンロードした新しい版を、セーブを引き継いで追加します">${icon("download")}新しい版を入れる…</button></div></div>
         <div class="section"><div class="section-title">場所<span class="grow"></span><span>${T("追加日")} ${fmtDate(d.added_at)}</span></div><div class="path">${esc(d.folder)}</div></div>
         <div class="row danger-row">
           ${d.exists !== false && d.exe ? `<button class="btn small" id="d-saves">${icon("save")}セーブデータ</button>` : ""}
-          <button class="btn danger small" id="d-reset"${d.launches || d.play_seconds ? "" : " disabled"}>${icon("refresh")}プレイ記録をリセット</button>
-          <button class="btn danger small" id="d-remove">${icon("trash")}カタログから外す</button></div>
+          <button class="btn small quiet" id="d-reset"${d.launches || d.play_seconds ? "" : " disabled"}>${icon("refresh")}プレイ記録をリセット</button>
+          <button class="btn small quiet" id="d-remove">${icon("trash")}カタログから外す</button></div>
       </div>
       </div>
     </div>`;
@@ -1304,9 +1339,9 @@ function renderLink(id, df) {
   const box = $("#d-link");
   if (df) {
     box.innerHTML = `<div class="linked">${thumbHtml(df.thumb)}<div class="lt"><b>${esc(df.name)}</b><span>${esc(df.authors.join(", "))}・${df.release ? fmtDate(df.release) : T("日付不明")}</span></div>
-      <button class="btn danger small" id="d-unlink">${icon("unlink")}外す</button></div>`;
+      <button class="btn small quiet" id="d-unlink">${icon("unlink")}外す</button></div>`;
     $("#d-unlink").onclick = async () => {
-      if (!await confirmModal("Delicious Fruitとの紐づけを外す", T("「{name}」との紐づけを外します。<br>評価・スクショ・作品名の表示がなくなり、別の作品を選び直せるようになります。<br>（ゲームのフォルダとセーブデータはそのままです）", { name: esc(df.name) }), "外す", true)) return;
+      if (!await confirmModal("Delicious Fruitとの紐づけを外す", T("「{name}」との紐づけを外します。<br>評価・スクショ・作品名の表示がなくなり、別の作品を選び直せるようになります。<br>（ゲームのフォルダとセーブデータはそのままです）", { name: esc(df.name) }), "外す")) return;
       await api("relink", id, null);
       toast("紐づけを外しました。作品を選び直せます。", "ok");
       refreshCatalog();
@@ -1350,7 +1385,7 @@ async function openOwnShot(id, name) {
 async function openReadme(id, rel) {
   const r = await api("read_file", id, rel);
   openModal(rel.split(/[\\/]/).pop(), `<pre class="reader">${esc(r.text)}</pre>`,
-    `<button class="btn ghost" id="rd-open">${icon("folder")}場所を開く</button><button class="btn" id="rd-copy">${icon("copy")}全文コピー</button>`, "reader-box");
+    `<button class="btn ghost" id="rd-open">${icon("folder")}場所を開く</button><div style="display:flex;gap:8px"><button class="btn" id="rd-copy">${icon("copy")}全文コピー</button><button class="btn" data-close>閉じる</button></div>`, "reader-box");
   $("#rd-open").onclick = () => api("open_folder", id, rel);
   $("#rd-copy").onclick = () => copyText(r.text, "全文をコピーしました");
 }
@@ -1398,12 +1433,12 @@ async function checkCatalog() {
   if (!r.missing.length && !r.untracked.length) { toast("カタログとフォルダは一致しています", "ok"); return; }
   const body = openModal("カタログを確認", `
     ${!r.root_exists ? `<div class="warn-box">${icon("close")}<div><b>カタログフォルダが見つかりません。</b>移動した場合は設定で場所を指定し直してください。</div></div>` : ""}
-    ${r.missing.length ? `<h2 style="margin:4px 0 8px">${T("フォルダが見つからない（{n}）", { n: r.missing.length })}</h2>
+    ${r.missing.length ? `<div class="section-title">${T("フォルダが見つからない（{n}）", { n: r.missing.length })}</div>
       <div class="modal-note">エクスプローラーなどで消したか、移動したものです。</div>
-      ${r.missing.map((m) => `<div class="pick-row"><div><b>${esc(m.title)}</b><div class="hint">${esc(m.folder)}</div></div><label class="check"><input type="checkbox" class="ck-miss" value="${m.id}" checked>外す</label></div>`).join("")}` : ""}
-    ${r.untracked.length ? `<h2 style="margin:16px 0 8px">${T("未登録のフォルダ（{n}）", { n: r.untracked.length })}</h2>
+      ${r.missing.map((m) => `<div class="pick-row"><div><b data-no-i18n>${esc(m.title)}</b><div class="path">${esc(m.folder)}</div></div><label class="check"><input type="checkbox" class="ck-miss" value="${m.id}" checked>外す</label></div>`).join("")}` : ""}
+    ${r.untracked.length ? `<div class="section-title"${r.missing.length ? ' style="margin-top:18px"' : ""}>${T("未登録のフォルダ（{n}）", { n: r.untracked.length })}</div>
       <div class="modal-note">カタログフォルダにあるけれど登録されていないものです。</div>
-      ${r.untracked.map((p) => `<div class="pick-row"><div class="path">${esc(p)}</div><label class="check"><input type="checkbox" class="ck-new" value="${esc(p)}" checked>登録</label></div>`).join("")}` : ""}`,
+      ${r.untracked.map((p) => `<div class="pick-row"><div><b data-no-i18n>${esc(p.split(/[\\/]/).pop())}</b><div class="path">${esc(p)}</div></div><label class="check"><input type="checkbox" class="ck-new" value="${esc(p)}" checked>登録</label></div>`).join("")}` : ""}`,
     `<span></span><div style="display:flex;gap:8px"><button class="btn" data-close>閉じる</button><button class="btn primary" id="ck-go">実行</button></div>`, "narrow");
   $("#ck-go").onclick = async () => {
     const miss = $$(".ck-miss:checked", body).map((c) => Number(c.value));
@@ -1464,7 +1499,7 @@ function showRegister(r) {
     await api("register", chosen, modeValue);
   };
 }
-const candOptions = (row) => `<option value="">Delicious Fruitと紐づけない</option>` + row.candidates.map((c) =>
+const candOptions = (row) => `${CHOSEN}<option value="">Delicious Fruitと紐づけない</option>` + row.candidates.map((c) =>
   `<option value="${c.id}"${c.id === row.df_id ? " selected" : ""}>${c.score != null ? `${pct(c.score)}・` : ""}${esc(c.name)}${c.authors.length ? ` — ${esc(c.authors.join(", "))}` : ""}</option>`).join("");
 function regRow(row, i) {
   const badge = row.status === "auto" ? `<span class="badge ok">${icon("check")}自動</span>` : row.status === "check" ? `<span class="badge warn">要確認</span>` : `<span class="badge bad">見つからない</span>`;
@@ -1533,7 +1568,7 @@ async function loadDf(page = 0, keepScroll = false) {
       ${thumbHtml(g.thumb)}
       <div class="info"><div class="name"><span class="t">${esc(g.name)}</span>${marks}</div>
         <div class="by">${esc(g.authors.join(", ")) || "&nbsp;"}</div>
-        <div class="line">${heart(g.rating)}${star(g.difficulty)}<span>${fmtDate(g.release)}</span><span>${fmtSize(g.size)}</span>${linkBadge(g.link)}</div></div></div>`;
+        <div class="line">${heart(g.rating)}${star(g.difficulty)}<span>${fmtDate(g.release)}</span><span class="size">${fmtSize(g.size)}</span>${linkBadge(g.link)}</div></div></div>`;
   }).join("") : `<div class="empty">条件に合う作品がありません</div>`;
   rows.scrollTop = keepScroll ? scroll : 0;
   $$(".drow", rows).forEach((el) => {
@@ -1557,7 +1592,8 @@ function gameMenu(x, y, g) {
   showCtx(x, y, [
     { head: g.name },
     owned.length && { label: "プレイ", icon: "play", action: () => launch(owned[0].id) },
-    { label: owned.length ? "別の版を追加" : "ダウンロードして追加", icon: "download", action: () => openDownload(g.id) },
+    g.link === "external" ? { label: "配布ページを開く", icon: "external", action: () => openDownload(g.id) }
+      : { label: !g.link ? "ファイルを探す" : owned.length ? "別の版を追加" : "ダウンロードして追加", icon: g.link ? "download" : "search", action: () => openDownload(g.id) },
     { label: "YouTubeで検索", icon: "youtube", action: () => api("youtube_search", g.name) },
     { label: "Delicious Fruitをブラウザで開く", icon: "external", action: () => api("open_url", `https://delicious-fruit.com/game/${g.id}`) },
     { sep: true },
@@ -1671,7 +1707,7 @@ function openRandom() {
     + `<div class="rnd-pair">${range("評価", `<span class="heart">♥</span>`, "rating_min", "rating_max", 10, 0.5)}${range("難易度", `<span class="star">★</span>`, "difficulty_min", "difficulty_max", 100, 5)}</div>`
     + group("download")
     + (S.state?.account ? "" : `<div class="hint">クリア状況はDelicious Fruitにログインすると使えます</div>`),
-    `<span class="hint">条件は保存され、次回も同じ条件で引けます</span><button class="btn primary" id="rn-go">${icon("dice")}引く</button>`, "narrow");
+    `<span class="hint">条件は保存され、次回も同じ条件で引けます</span><div style="display:flex;gap:8px"><button class="btn" data-close>閉じる</button><button class="btn primary" id="rn-go">${icon("dice")}引く</button></div>`, "narrow");
   for (const [k, opts] of Object.entries(RANDOM_OPTS)) chipGroup($(`#rn-${k}`, body), opts, () => prefs.random[k], (v) => { prefs.random[k] = v; savePrefs(); });
   $$("[data-rk]", body).forEach((el) => {
     el.value = rangeShow(el.dataset.rk, prefs.random[el.dataset.rk]);
@@ -1742,7 +1778,7 @@ async function openGame(id, { from = "df", keep = false } = {}) {
     <div class="gp-actions">
       <div class="main-row">
         ${owned ? `<button class="btn play big" id="gp-play">${icon("play")}プレイ</button><button class="btn big" id="gp-shelf">${icon("shelf")}カタログで見る</button>`
-          : `<button class="btn dl big" id="gp-dl">${icon(canDirect ? "download" : "external")}${canDirect ? "ダウンロードして追加" : "配布ページを開く"}</button>`}
+          : `<button class="btn dl big" id="gp-dl">${icon(canDirect ? "download" : g.link_page ? "external" : "search")}${canDirect ? "ダウンロードして追加" : g.link_page ? "配布ページを開く" : "ファイルを探す"}</button>`}
       </div>
       <div class="tiles">
         <button class="tile" id="gp-yt">${ytIcon()}YouTube</button>
@@ -1840,27 +1876,34 @@ function reviewsHtml(reviews) {
 
 // ---------------------------------------------------------------- downloads
 async function openDownload(dfId) {
-  openModal("ダウンロード", `<div class="empty">${spinner(true)}<br>ファイルを探しています…</div>`, "", "narrow");
-  const r = await api("download_options", dfId);
+  const wait = setTimeout(() => openModal("ダウンロード", `<div class="empty">${spinner(true)}<br>ファイルを探しています…</div>`, "", "narrow"), 150);
+  let r;
+  try { r = await api("download_options", dfId); } finally { clearTimeout(wait); }
+  if (r.page) {  // only a download page: straight to it
+    closeModal();
+    api("open_url", r.page);
+    toast("配布ページをブラウザで開きました。ダウンロードして展開したフォルダは「ゲームを追加」から入れられます", "info");
+    return;
+  }
   const opts = r.options;
-  let sel = opts.findIndex((o) => o.kind === "direct");
+  let sel = opts.findIndex((o) => o.kind === "direct" && o.linked);  // a file found by name alone is the person's choice
   const body = openModal(r.game.name, `
-    <div class="modal-note">直リンクはダウンロードから登録まで自動。％は名前の一致度、「別版かも」は名前の後ろに言葉が続くファイルです。</div>
+    ${opts.length ? `<div class="modal-note">「直リンク」は、ダウンロードからカタログへの追加まで自動です。</div>` : ""}
     ${opts.length ? opts.map((o, i) => `<div class="opt" data-i="${i}" style="--i:${i}">
       <input type="radio" name="dl-opt">
       <div style="min-width:0"><div class="ot">${esc(o.title)}</div>
-        <div class="om"><span>${esc(o.creator || "")}</span><span>${fmtDate(o.date)}</span><span>${fmtSize(o.size)}</span><span>${o.source === "df" ? "Delicious Fruitのリンク" : o.linked ? "Delicious Fruitと紐づけ済み" : o.extended ? "別版かも" : "名前で一致"}</span></div></div>
-      <div style="text-align:right">${linkBadge(o.kind)}${o.score != null && !o.linked ? `<div class="pct ${pctClass(o.score)}" style="margin-top:4px">${pct(o.score)}</div>` : ""}</div></div>`).join("")
+        <div class="om"><span>${esc(o.creator || "")}</span><span>${fmtDate(o.date)}</span><span>${fmtSize(o.size)}</span><span>${o.source === "df" ? "Delicious Fruitのリンク" : o.linked ? "Delicious Fruitと紐づけ済み" : o.score != null ? T("名前の一致 {p}", { p: `<b class="${pctClass(o.score)} pct">${pct(o.score)}</b>` }) : "名前で一致"}</span>${o.extended && !o.linked ? "<span>別の版かもしれません</span>" : ""}</div></div>
+      ${linkBadge(o.kind)}</div>`).join("")
     : `<div class="empty">ダウンロードできるファイルが見つかりませんでした</div>`}`,
     `<button class="btn ghost" id="dl-page"${opts.length ? "" : " disabled"}>${icon("external")}ページを開く</button>
      <div style="display:flex;gap:8px"><button class="btn" data-close>キャンセル</button><button class="btn dl" id="dl-go"${opts.length ? "" : " disabled"}></button></div>`, "narrow");
   const paint = () => {
     $$(".opt", body).forEach((el, i) => { el.classList.toggle("sel", i === sel); $("input", el).checked = i === sel; });
     const o = opts[sel];
-    $("#dl-go").innerHTML = o && o.kind === "direct" ? `${icon("download")}ダウンロードして追加` : `${icon("external")}ブラウザで開く`;
+    $("#dl-page").disabled = !o;
+    $("#dl-go").innerHTML = !o || o.kind === "direct" ? `${icon("download")}ダウンロードして追加` : `${icon("external")}ブラウザで開く`;
     $("#dl-go").disabled = !o;
   };
-  if (sel < 0 && opts.length) sel = 0;
   paint();
   $$(".opt", body).forEach((el, i) => el.onclick = () => { sel = i; paint(); });
   $("#dl-page").onclick = () => opts[sel] && api("open_url", opts[sel].page || opts[sel].url);
@@ -1896,8 +1939,8 @@ async function openStartup() {
   const s = S.state.settings;
   const apps = [...(s.startup_apps || [])];
   const save = (changes) => api("save_settings", changes).then(refreshState);
-  openModal("起動セット", "", `<span class="hint" style="margin-right:auto">exeやahk（AutoHotkey）をこの画面にドロップしても追加できます</span>
-    <button class="btn" id="su-add">${icon("plus")}プログラムを追加</button><button class="btn primary" id="su-run">${icon("rocket")}まとめて起動</button>`, "wide startup-box");
+  openModal("起動セット", "", `<button class="btn" id="su-add">${icon("plus")}プログラムを追加</button>
+    <div style="display:flex;gap:8px"><button class="btn" data-close>閉じる</button><button class="btn primary" id="su-run">${icon("rocket")}まとめて起動</button></div>`, "wide startup-box");
   const box = $("#modal-body");
   S.startupPaint = () => {
     const list = S.state.settings.startup_apps || [];
@@ -1910,6 +1953,7 @@ async function openStartup() {
           <input type="text" data-args="${i}" value="${esc(a.args || "")}" placeholder="引数（任意）">
           <button class="icon-btn" data-del="${i}" data-tip="削除">${icon("trash")}</button></div>`).join("")
         : `<div class="empty">${icon("rocket").replace("<svg", '<svg style="width:34px;height:34px;margin:0 auto 8px;opacity:.3"')}まだありません。<br>オートスプリッター・入力表示・録画ソフトなどを登録しておくと、ワンクリックでまとめて起動できます。</div>`}</div>
+      <div class="hint su-drop">exeやahk（AutoHotkey）をこの画面にドロップしても追加できます</div>
       <div class="su-opts">
         <div class="row between"><div><b>ゲームと一緒に起動</b><div class="hint">カタログからゲームを起動したときにも起動します。起動済みのものは二重に起動しません。.lnk・.batも登録できます。</div></div>
           <input type="checkbox" class="switch" id="su-with"${S.state.settings.startup_with_game ? " checked" : ""}></div>
@@ -2133,7 +2177,7 @@ async function openBackupSave() {
 async function openBackupRestore() {
   const { items } = await api("backup_list");
   openModal("バックアップから復元", `<div class="section-title">自動で保存したもの</div>
-    ${items.length ? `<div class="save-list">${items.map((b, i) => `<div class="pick-row"><div><b>${esc(b.date.replace("T", " ").replaceAll("-", "/"))}</b> <span class="hint">${b.before_restore ? "復元する前の状態" : "自動"}</span> <span class="hint">${fmtSize(b.size)}</span></div><button class="btn small" data-bk="${i}">これにする</button></div>`).join("")}</div>`
+    ${items.length ? `<div class="save-list"><div class="bk-row head"><span>日時</span><span>種類</span><span class="n">容量</span><span></span></div>${items.map((b, i) => `<div class="bk-row"><b>${esc(b.date.replace("T", " ").replaceAll("-", "/"))}</b><span>${b.before_restore ? "復元する前の状態" : "自動"}</span><span class="n">${fmtSize(b.size)}</span><button class="btn small" data-bk="${i}">これにする</button></div>`).join("")}</div>`
       : `<div class="hint">まだありません（1日1回、起動時に保存します）。</div>`}`,
     `<button class="btn ghost" id="bk-dir">${icon("folder")}場所を開く</button><div style="display:flex;gap:8px"><button class="btn" id="bk-no">キャンセル</button><button class="btn primary" id="bk-file">${icon("file")}ファイルを選ぶ</button></div>`, "narrow");
   $("#bk-no").onclick = closeModal;

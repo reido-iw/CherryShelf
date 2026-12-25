@@ -112,12 +112,23 @@ def fit_maximize_to_work_area(form) -> None:
     on_ui_thread(form, run)
 
 
+def maximize(form) -> None:
+    def run():
+        from System.Windows.Forms import FormWindowState
+
+        form.WindowState = FormWindowState.Maximized
+
+    fit_maximize_to_work_area(form)
+    on_ui_thread(form, run)
+
+
 GWL_STYLE = -16
 WS_MINIMIZEBOX = 0x00020000
 WS_MAXIMIZEBOX = 0x00010000
 WS_SYSMENU = 0x00080000
 SWP_NOMOVE, SWP_NOSIZE, SWP_FRAMECHANGED = 0x0002, 0x0001, 0x0020
-SW_SHOWMAXIMIZED = 3
+SW_SHOWMINIMIZED, SW_SHOWMAXIMIZED = 2, 3
+WPF_RESTORETOMAXIMIZED = 2
 MONITOR_DEFAULTTONULL = 0
 
 
@@ -151,7 +162,8 @@ def get_placement(hwnd: int) -> dict:
     user32.GetWindowPlacement(wintypes.HWND(hwnd), ctypes.byref(wp))
     r = wp.rcNormalPosition
     return {"x": r.left, "y": r.top, "w": r.right - r.left, "h": r.bottom - r.top,
-            "max": wp.showCmd == SW_SHOWMAXIMIZED}
+            # closed from the taskbar while minimized: what it would have come back as
+            "max": wp.showCmd == SW_SHOWMAXIMIZED or (wp.showCmd == SW_SHOWMINIMIZED and bool(wp.flags & WPF_RESTORETOMAXIMIZED))}
 
 
 def rect_on_screen(x: int, y: int, w: int, h: int) -> bool:

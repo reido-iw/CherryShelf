@@ -275,14 +275,29 @@ class Api:
         self._window.minimize()
 
     def win_toggle_maximize(self) -> bool:
-        form = self._form()
-        maximized = bool(form is not None and str(form.WindowState) == "Maximized")
+        maximized = self.win_is_maximized()
         if maximized:
             self._window.restore()
         else:
-            winutil.fit_maximize_to_work_area(form)
-            self._window.maximize()
+            winutil.maximize(self._form())
         return not maximized
+
+    def win_is_maximized(self) -> bool:
+        form = self._form()
+        return bool(form is not None and str(form.WindowState) == "Maximized")
+
+    def win_tell_state(self) -> None:
+        self._emit({"type": "window", "maximized": self.win_is_maximized()})
+
+    def win_drag_restore(self, x: int, y: int, grab: int) -> dict:
+        """The title bar of the maximized window is being dragged: back to the normal size, with the
+        pointer (physical pixels, grab: its distance from the top) over the same part of the title bar."""
+        full = self.win_rect()
+        size = winutil.get_placement(self._hwnd)
+        self._window.restore()
+        part = min(max((int(x) - full["x"]) / max(full["w"], 1), 0), 1)
+        winutil.set_window_rect(self._hwnd, int(x) - round(part * size["w"]), int(y) - int(grab), size["w"], size["h"])
+        return self.win_rect()
 
     def win_close(self) -> None:
         from .main import save_placement
@@ -701,6 +716,8 @@ class Api:
         detail["url_kind"] = fa_api.link_kind(detail.get("url") or "")
         detail["direct_available"] = any(fa_api.link_kind(e["url"]) == "direct" for e in fa_entries) \
             or detail["url_kind"] == "direct"
+        detail["link_page"] = not detail["direct_available"] and "external" in (
+            detail["url_kind"], *(fa_api.link_kind(e["url"]) for e in fa_entries))
         detail["owned"] = [self._owned_summary(item) for item in self._db.owned_by_df(game_id)]
         if detail.get("owner_comment"):
             liked = set(self._db.get_meta("df_liked") or [])
@@ -1041,7 +1058,10 @@ class Api:
     # ---- downloading -------------------------------------------------------
 
     def download_options(self, df_id: int) -> dict:
-        """Archive copies for a DF game: linked ones first, then name matches with a score."""
+        """Files for a DF game: the ones tied to it first, then unclaimed archive files of the same name.
+
+        A game that only has a download page gets that page and nothing else: the archive does not
+        have it, and what it has under a similar name is some other game."""
         df_id = int(df_id)
         game = self._db.df_game(df_id)
         if game is None:
@@ -1049,7 +1069,7 @@ class Api:
         options, seen = [], set()
 
         def add(entry, score, linked):
-            if entry["id"] in seen:
+            if entry["id"] in seen or not fa_api.link_kind(entry["url"]):
                 return
             seen.add(entry["id"])
             options.append({
@@ -1058,29 +1078,37 @@ class Api:
                 "date": entry["release_date"], "score": score, "linked": linked, "page": entry["page_url"],
             })
 
-        for entry in self._db.fa_for_df(df_id):
+        tied = self._db.fa_for_df(df_id)
+        links = [entry["url"] for entry in tied] + [game.get("url") or ""]
+        if not any(fa_api.link_kind(url) == "direct" for url in links):
+            page = next((url for url in reversed(links) if fa_api.link_kind(url) == "external" and url.startswith("http")), "")
+            if page:
+                return {"game": {"id": df_id, "name": game["name"]}, "page": page, "options": []}
+        for entry in tied:
             add(entry, 1.0, True)
+        df_matcher = self._matcher("df")
+
+        def free(entry) -> bool:
+            # not a file Fangame Archive ties to another DF game, nor a title that is another DF game
+            if not entry or entry.get("df_id") not in (None, df_id):
+                return False
+            return not {i for form in variants(entry["title"]) for i in df_matcher.by_norm.get(form, ())} - {df_id}
+
         for candidate in self._matcher("fa").candidates([game["name"]], limit=8):
             entry = self._db.fa_game(candidate["id"])
-            if entry and candidate["score"] >= 0.75:
+            if candidate["score"] >= 1 and free(entry):
                 add(entry, candidate["score"], False)
-        df_matcher = self._matcher("df")
         for fa_id in self._matcher("fa").extended(game["name"], limit=30):
             entry = self._db.fa_game(fa_id)
-            # skip files Fangame Archive ties to another DF game, and titles that are another DF game
-            if not entry or entry.get("df_id") not in (None, df_id):
-                continue
-            others = {i for form in variants(entry["title"]) for i in df_matcher.by_norm.get(form, ())}
-            if others - {df_id}:
-                continue
-            add(entry, None, False)
-            options[-1]["extended"] = True
+            if entry and entry["id"] not in seen and fa_api.link_kind(entry["url"]) and free(entry):
+                add(entry, None, False)
+                options[-1]["extended"] = True
         if game.get("url"):
             options.append({"source": "df", "fa_id": None, "title": game["name"], "creator": ", ".join(game["authors"]),
                             "url": game["url"], "kind": fa_api.link_kind(game["url"]), "size": 0, "date": "",
                             "score": None, "linked": True, "page": game["url"]})
         options.sort(key=lambda o: (o["kind"] != "direct", not o["linked"], -(o["score"] or 0)))
-        return {"game": {"id": df_id, "name": game["name"]}, "options": options}
+        return {"game": {"id": df_id, "name": game["name"]}, "page": "", "options": options}
 
     def download_start(self, df_id: int, url: str, title: str = "") -> bool:
         if self._download_lock.locked():

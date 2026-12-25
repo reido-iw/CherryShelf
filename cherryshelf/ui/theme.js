@@ -28,6 +28,21 @@ const mix = (a, b, t) => { const x = hexRgb(a), y = hexRgb(b); return rgbHex(x.m
 const rgba = (hex, alpha) => `rgba(${hexRgb(hex).join(",")},${alpha})`;
 const luminance = (hex) => { const [r, g, b] = hexRgb(hex).map((v) => v / 255); return 0.2126 * r + 0.7152 * g + 0.0722 * b; };
 
+/** WCAG contrast ratio of two colours. */
+const contrast = (a, b) => {
+  const l = (hex) => { const [r, g, c] = hexRgb(hex).map((v) => (v /= 255) <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4); return 0.2126 * r + 0.7152 * g + 0.0722 * c; };
+  const x = l(a), y = l(b);
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+};
+/** The colour, moved towards white or black (whichever the backgrounds allow) until it can be read on all of them. */
+function readable(color, grounds, ratio) {
+  const worst = (c) => Math.min(...grounds.map((g) => contrast(c, g)));
+  const end = worst("#ffffff") > worst("#000000") ? "#ffffff" : "#000000";
+  let c = color;
+  for (let k = 0.1; worst(c) < ratio && k <= 1; k += 0.1) c = mix(color, end, k);
+  return c;
+}
+
 function themeVars(t) {
   const dark = luminance(t.card) < 0.4;
   const chromeDark = luminance(t.chrome) < 0.5;
@@ -68,6 +83,7 @@ function themeVars(t) {
     "--cleared-soft": soft(t.cleared, 0.2, 0.22),
     "--cleared-text": strong(t.cleared),
     "--info": dark ? "#7aa7ff" : "#3c5ec4",
+    "--link": readable(dark ? "#7aa7ff" : "#2f5bd0", [t.card, t.panel, mix(t.card, t.text, dark ? 0.05 : 0.03)], 5.5),
     "--info-soft": soft(dark ? "#7aa7ff" : "#3c5ec4", 0.09, 0.16),
     "--shadow-c": dark ? "rgba(0,0,0,.45)" : rgba(mix(t.text, t.accent, 0.2), 0.08),
     "--scroll": mix(t.card, t.text, dark ? 0.28 : 0.2),

@@ -5,7 +5,7 @@
 // ---------------------------------------------------------------- statistics
 const STAT = { year: 0, metric: "seconds", month: "", day: "", data: null };
 const STAT_METRICS = [["seconds", "プレイ時間"], ["deaths", "デス数"], ["clears", "クリア数"]];
-const statShow = (metric, n) => (metric === "seconds" ? (n ? fmtDuration(n) : "0分") : metric === "deaths" ? T("{n}デス", { n }) : T("{n}作品", { n }));
+const statShow = (metric, n) => (metric === "seconds" ? (n ? fmtDuration(n) : "0分") : metric === "deaths" ? T("{n}デス", { n: num(n) }) : T("{n}作品", { n }));
 const isoDay = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 
 async function renderStats() {
@@ -24,7 +24,7 @@ async function renderStats() {
     <div class="st-bar"><div class="seg" id="st-years">${[0, ...d.years].map((y) => `<button class="seg-btn${y === STAT.year ? " active" : ""}" data-y="${y}">${y ? T("{y}年", { y }) : "全期間"}</button>`).join("")}</div>
       <span class="hint">${d.since ? T("日付ごとの記録は{date}から", { date: fmtDate(d.since) }) : "日付ごとの記録は、次に遊んだときから始まります"}</span></div>
     <div class="card st-tiles"><div class="stats">
-      ${tile(statShow("seconds", d.seconds), "プレイ時間")}${tile(d.deaths, "デス数")}${tile(d.clears, "クリア", d.undated_clears ? T("（うち日付なし {n}）", { n: d.undated_clears }) : "")}
+      ${tile(statShow("seconds", d.seconds), "プレイ時間")}${tile(num(d.deaths), "デス数")}${tile(num(d.clears), "クリア", d.undated_clears ? T("（うち日付なし {n}）", { n: d.undated_clears }) : "")}
       ${tile(d.games, "遊んだゲーム")}${tile(d.days, "遊んだ日数")}</div>
       ${STAT.year ? `<div class="yr-row">${best("一番長く遊んだ", d.by_time[0], d.by_time[0] && statShow("seconds", d.by_time[0].seconds))}${best("一番死んだ", d.by_deaths[0], d.by_deaths[0] && statShow("deaths", d.by_deaths[0].deaths))}${best("一番難しいクリア", d.hardest, d.hardest && star(d.hardest.difficulty))}</div>` : ""}</div>
     <div class="st-grid">
@@ -104,9 +104,9 @@ async function openSaves(id, title) {
       <div class="hint">${d.others.length ? T("保存先の名前が次のゲームと同じです：{names}", { names: `<b data-no-i18n>${d.others.map(esc).join(", ")}</b>` }) + "<br>" : ""}分けると、Cherry Shelfから起動したときだけ専用の保存先を使います。</div></div>` : ""}
     <div class="section-title" style="margin-top:12px">自動バックアップ<span class="grow"></span><button class="btn small" id="sv-now">${icon("save")}今の状態を保存</button></div>
     <div class="hint" style="margin-bottom:8px">${T("起動前と遊び終わりに、セーブが変わっていれば保存します（新しい{n}回分）。", { n: d.keep })}</div>
-    <div class="save-list">${d.backups.length ? d.backups.map((b) => `<div class="pick-row"><div><b>${esc(b.made_at.replace("T", " ").replaceAll("-", "/"))}</b> <span class="hint">${SAVE_WHY[b.why] || ""}</span>
-      <span class="hint">${b.deaths ? `${statShow("deaths", b.deaths)}・` : ""}${b.time ? `${esc(b.time)}・` : ""}${fmtSize(b.size)}</span></div><button class="btn small" data-sv="${esc(b.id)}"${d.running ? " disabled" : ""}>この時点に戻す</button></div>`).join("") : `<div class="hint">まだありません</div>`}</div>`,
-    `<button class="btn ghost" id="sv-dir"${d.backups.length ? "" : " disabled"}>${icon("folder")}バックアップの場所</button><button class="btn" id="sv-close">閉じる</button>`, "");
+    <div class="save-list">${d.backups.length ? `<div class="bk-row saves head"><span>日時</span><span>種類</span><span class="n">デス数</span><span class="n">タイム</span><span class="n">容量</span><span></span></div>` + d.backups.map((b) => `<div class="bk-row saves"><b>${esc(b.made_at.replace("T", " ").replaceAll("-", "/"))}</b><span>${SAVE_WHY[b.why] || ""}</span>
+      <span class="n">${b.deaths != null ? num(b.deaths) : "—"}</span><span class="n">${esc(b.time || "—")}</span><span class="n">${fmtSize(b.size)}</span><button class="btn small" data-sv="${esc(b.id)}"${d.running ? " disabled" : ""}>この時点に戻す</button></div>`).join("") : `<div class="hint">まだありません</div>`}</div>`,
+    `<button class="btn ghost" id="sv-dir"${d.backups.length ? "" : " disabled"}>${icon("folder")}バックアップの場所</button><button class="btn" id="sv-close">閉じる</button>`, "wide");
   $("#sv-close").onclick = closeModal;
   $("#sv-open").onclick = () => api("open_save_folder", id, false);
   $("#sv-dir").onclick = () => api("open_save_folder", id, true);
@@ -119,7 +119,7 @@ async function openSaves(id, title) {
   });
   $$("[data-sv]").forEach((b) => b.onclick = async () => {
     const it = d.backups.find((x) => x.id === b.dataset.sv);
-    const ok = await confirmModal("セーブを戻す", T("「{title}」のセーブを {date} の状態に戻します。<br>今のセーブは先にバックアップするので、あとで戻せます。", { title: esc(title), date: esc(it.made_at.replace("T", " ").replaceAll("-", "/")) }), "戻す", true);
+    const ok = await confirmModal("セーブを戻す", T("「{title}」のセーブを {date} の状態に戻します。<br>今のセーブは先にバックアップするので、あとで戻せます。", { title: esc(title), date: esc(it.made_at.replace("T", " ").replaceAll("-", "/")) }), "戻す");
     if (ok) { try { const n = await api("save_restore", id, it.id); toast(T("セーブを戻しました（{n}ファイル）", { n }), "ok"); } catch (_) { /* shown */ } }
     openSaves(id, title);
   });
@@ -208,21 +208,23 @@ async function openObs() {
   const range = (key, label, min, max, step) => `<label class="slider"><span>${label}</span><input type="range" data-range="${key}" min="${min}" max="${max}" step="${step}" value="${c[key]}"><output></output></label>`;
   openModal("OBS用の表示", `
     <div class="obs-prev"><div id="obs-prev"></div></div>
-    <div class="obs-cols"><div class="field">${sw("title", "作品名")}${sw("deaths", "デス数")}${sw("time", "タイム")}${sw("labels", "「Death」「Time」の文字")}</div>
-      <div class="field"><div class="row between"><span>並べ方</span>${seg("layout", [["row", "横"], ["column", "縦"]])}</div>
+    <div class="obs-cols"><div>${sw("title", "作品名")}${sw("deaths", "デス数")}${sw("time", "タイム")}${sw("labels", "「Death」「Time」の文字")}</div>
+      <div><div class="row between"><span>並べ方</span>${seg("layout", [["row", "横"], ["column", "縦"]])}</div>
         <div class="row between"><span>寄せ方</span>${seg("align", [["left", "左"], ["center", "中央"], ["right", "右"]])}</div>
-        <div class="row between"><span>見本の作品名</span><input type="text" id="obs-sample" maxlength="100" placeholder="${esc(d.sample.title)}" value="${esc(c.sample)}"></div></div></div>
-    <div class="field obs-ranges">${range("width", "横幅", 200, 1920, 2)}${range("size", "文字の大きさ", 14, 80, 1)}${range("back", "背景の濃さ", 0, 100, 5)}
-      <div class="row"><button class="btn small" data-w="240">240px</button><button class="btn small" data-w="480">480px</button><button class="btn small" id="obs-reset">デフォルトに戻す</button></div></div>
+        <div class="row between"><span>見本の作品名</span><input type="text" id="obs-sample" maxlength="100" placeholder="${esc(d.sample.title)}" value="${esc(c.sample)}"></div>
+        <div class="row between"><span>決まった横幅</span><div class="row"><button class="btn small" data-w="240">240px</button><button class="btn small" data-w="480">480px</button></div></div></div></div>
+    <div class="field obs-ranges">${range("width", "横幅", 200, 1920, 2)}${range("size", "文字の大きさ", 14, 80, 1)}${range("back", "背景の濃さ", 0, 100, 5)}</div>
     <div class="field"><div class="row between"><b>OBSに出す</b><input type="checkbox" class="switch" data-sw="on"${c.on ? " checked" : ""}></div>
       <div class="row"><code style="flex:1">${esc(d.url)}</code><button class="btn small" id="obs-copy">${icon("copy")}コピー</button></div>
       <div class="hint" id="obs-err" style="color:var(--red-text)"></div>
       <div class="obs-add">${OBS_DRAG()}
         <span>OBSでの大きさ</span><b id="obs-size"></b></div>
-      <div class="hint">ドラッグすると、見えている部分と同じ大きさで入ります。自分で入れるときや、すでに入れてあるときは、OBSの「ブラウザ」のプロパティで幅と高さを上の数字にしてください（横幅・文字の大きさ・並べ方・表示する項目を変えたときも）。</div>
-      <div class="hint">ゲームを遊んでいないときは何も出ません（この画面を開いている間は見本が出ます）。デス数とタイムは、読み取れるゲームだけに出ます。</div>
-      <div class="hint">OBSを先に開いていて何も出ないときは、OBSでこのソースを選んで「再読み込み」を押してください。</div></div>`,
-    `<span></span><button class="btn" id="obs-close">閉じる</button>`, "");
+      <details class="more"><summary>${icon("down")}<span>うまく表示されないとき・大きさを変えたとき</span></summary><ul class="plain-list">
+        <li>見た目を変えたあとや、自分で入れるときは、OBSの「ブラウザ」のプロパティで幅と高さを上の数字にしてください。</li>
+        <li>OBSに何も出ないときは、このソースを選んで「再読み込み」を押してください。</li>
+        <li>ゲームを遊んでいない間は何も出ません（この画面を開いている間は見本が出ます）。</li>
+        <li>デス数とタイムは、読み取れるゲームだけに出ます。</li></ul></details></div>`,
+    `<button class="btn ghost" id="obs-reset">${icon("refresh")}デフォルトに戻す</button><button class="btn" id="obs-close">閉じる</button>`, "");
   const body = $("#modal-body");
   const paint = () => {
     const size = overlaySize(c);

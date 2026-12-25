@@ -939,6 +939,28 @@ class NewsTests(unittest.TestCase):
         self.api.news_read()
         self.assertEqual(self.api.get_state()["news"], 0)
 
+    def test_download_offers_only_the_games_own_files(self):
+        def file(n, title, df_id=None, url="https://archive.example/f.zip"):
+            return {"id": n, "df_id": df_id, "wiki_id": None, "title": title, "creator": "", "url": url, "tags": [],
+                    "engine": "", "release_date": "", "file_size": 0, "screenshots": [], "page_url": ""}
+        db = self.api._db
+        page = "https://www.mediafire.com/file/abc"
+        db.upsert_df_games([
+            {"id": 1, "name": "I wanna be the Snoel", "authors": ["alpha"], "url": page},
+            {"id": 2, "name": "I wanna be the Novel", "authors": ["b"], "url": ""},
+            {"id": 3, "name": "I wanna be the Lost", "authors": ["c"], "url": ""}])
+        db.replace_fa_games([file(1, "I wanna be the Novel", 2), file(2, "I wanna be the Novels"),
+                            file(3, "I wanna be the Lost"), file(4, "I wanna be the Snoel")])
+        # only a download page: that page, no look-alikes
+        got = self.api.download_options(1)
+        self.assertEqual((got["page"], got["options"]), (page, []))
+        # its own file first; a similar title is not offered
+        got = self.api.download_options(2)
+        self.assertEqual((got["page"], [(o["fa_id"], o["linked"]) for o in got["options"]][0]), ("", (1, True)))
+        self.assertNotIn(3, [o["fa_id"] for o in got["options"]])
+        # no link anywhere: a free file of exactly this name, marked as found by name
+        self.assertEqual([(o["fa_id"], o["linked"]) for o in self.api.download_options(3)["options"]], [(3, False)])
+
     def test_downloaded_copies_never_read_lists_from_df(self):
         asked = []
         self.module.df_api.sync_games = lambda *_a, **_k: asked.append(1)

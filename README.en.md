@@ -20,7 +20,7 @@ Drag and drop a game's folder to add it. It is matched with Delicious Fruit auto
 
 ![The Delicious Fruit list](docs/df-en.webp)
 
-Filter about 15,000 games by rating, difficulty, tag and clear status, or pick one at random. Files stored on Fangame Archive (Kureist) are downloaded, unpacked and added to the catalog automatically.
+Filter about 15,000 games by rating, difficulty, tag and clear status, or pick one at random. Files stored on Fangame Archive (Kureist) are downloaded, unpacked and added to the catalog automatically. For games that only have an external link, the download page opens in your browser.
 
 Log in to set clears, favorites and bookmarks. What you set while offline is sent once you are connected again.
 
