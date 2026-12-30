@@ -1,0 +1,45 @@
+# Started by hand: runs the packed program on a Windows machine that has never seen it.
+# The zip comes from the draft release "vm-test" (only people with write access can see it).
+name: windows-test
+on:
+  workflow_dispatch:
+permissions:
+  contents: write   # drafts are not visible with less
+jobs:
+  run:
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Unpack into a folder with a Japanese name
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $version = (Select-String -Path cherryshelf/__init__.py -Pattern 'APP_VERSION = "(.+?)"').Matches[0].Groups[1].Value
+          gh release download vm-test --pattern "CherryShelf-$version.zip" --dir zip --repo $env:GITHUB_REPOSITORY
+          Expand-Archive (Get-Item zip/*.zip) "C:\アイワナ テスト"
+          Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction Continue | Format-List pv, name
+          (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full').Release
+          Get-ComputerInfo OsName, OsVersion, OsLocale | Format-List
+      - name: Use it
+        shell: pwsh
+        # newer WebView2 versions take the debugging port of an administrator's program only from here
+        run: |
+          $key = 'HKLM:\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments'
+          New-Item $key -Force | Out-Null
+          New-ItemProperty $key -Name CherryShelf.exe -Value '--remote-debugging-port=9333' | Out-Null
+          node tools/windows_test.mjs "C:\アイワナ テスト\CherryShelf" "$env:GITHUB_WORKSPACE\shots"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots-${{ matrix.os }}
+          path: shots
+          retention-days: 7

@@ -1,0 +1,28 @@
+# Once a day one machine asks I Wanna Wiki what was updated, for everybody.
+# Every Cherry Shelf reads the result from the "data" release instead of asking the site itself.
+name: wiki
+on:
+  schedule:
+    - cron: "41 8 * * *"   # 17:41 in Japan
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: wiki
+jobs:
+  wiki:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Read the list of updates
+        run: |
+          gh release download data --pattern "wiki-all.json.gz" --dir prev || true
+          python3 tools/make_wiki.py --prev prev --out out
+      - name: Publish
+        run: |
+          if [ -f out/wiki-all.json.gz ]; then gh release upload data out/wiki-all.json.gz --clobber; fi
+          gh release upload data out/wiki.json --clobber
