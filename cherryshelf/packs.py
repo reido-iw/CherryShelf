@@ -63,7 +63,10 @@ def use(path: Path) -> None:
 @lru_cache(maxsize=1)
 def _all() -> dict:
     own, newer = _read(HERE / "packs.json"), _read(_newer)
-    return newer if newer.get("made_at", "") > own.get("made_at", "") else own
+    if newer.get("made_at", "") <= own.get("made_at", ""):
+        return own
+    read = {p["id"]: p for p in newer["packs"]}  # a pack this version came with stays when the other list does not have it yet
+    return {**newer, "packs": [read.pop(p["id"], p) for p in own.get("packs", [])] + list(read.values())}
 
 
 @lru_cache(maxsize=1)

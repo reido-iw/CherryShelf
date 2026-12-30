@@ -119,7 +119,7 @@ _NATIVE_TEXT = {
     "ja": {},
     "en": {"プログラム": "Programs", "すべてのファイル": "All files", "画像": "Images", "PNG 画像": "PNG image",
            "Delicious Fruit にログイン": "Log in to Delicious Fruit", "新しいタグ": "New tag", "圧縮ファイル": "Archives",
-           "Cherry Shelfのバックアップ": "Cherry Shelf backup"},
+           "Cherry Shelfのバックアップ": "Cherry Shelf backup", "パスワードが必要なファイルです": "needs a password"},
 }
 
 
@@ -279,6 +279,7 @@ class Api:
         self._register_lock = threading.Lock()
         self._download_lock = threading.Lock()
         self._download_cancel = threading.Event()
+        self._password: dict | None = None  # the question for a password that a download waits for
         self._wiki_lock = threading.Lock()
         self._images: deque = deque(maxlen=4)  # pictures of the web read for copying or saving: (url, bytes)
         self._adds: dict[Path, dict] = {}  # archives unpacked for the dialog that adds games: where to -> the file, its games
@@ -1393,25 +1394,71 @@ class Api:
         self._run("download", work)
         return True
 
-    def _download_one(self, file: dict, **more) -> tuple[int, datetime | None]:
-        """Fetch one archive and put the game into the catalog: its id there, and the date of the file."""
-        work_dir = None
+    def _put_download(self, file: dict, work_dir: Path, folder: Path) -> int:
+        # Archive files are named by id ("1200.zip"): name the version folder after the title.
+        if file["title"] and folder.parent == work_dir and re.fullmatch(r"\d+", folder.name):
+            renamed = folder.with_name(library.safe_folder_name(file["title"]))
+            folder.rename(renamed)
+            folder = renamed
+        entry = self._register_one(folder, file["df_id"], self._catalog_root(), "move",
+                                   *(() if file["df_id"] else (file["name"], file["author"])))
+        if file.get("fa_id"):
+            self._db.update_owned(entry["id"], fa_id=file["fa_id"])
+        return entry["id"]
+
+    def _ask_password(self, name: str, wrong: bool) -> str:
+        """The person's answer, or "" when they do not give one. The download waits for it."""
+        ask = {"token": os.urandom(6).hex(), "name": name, "wrong": wrong}
+        self._password = {**ask, "text": "", "answered": threading.Event()}
+        self._emit({"type": "password", **ask})
+        try:
+            while not self._password["answered"].wait(.3):
+                if self._download_cancel.is_set():
+                    self._emit({"type": "password", "token": ask["token"], "gone": True})
+                    raise InterruptedError("cancelled")
+            return self._password["text"]
+        finally:
+            self._password = None
+
+    def password_give(self, token: str, text: str) -> None:
+        ask = self._password
+        if ask and ask["token"] == token:
+            ask["text"] = str(text or "").strip()
+            ask["answered"].set()
+
+    def password_asked(self) -> dict | None:
+        """A question that still waits, for a window that was loaded again meanwhile."""
+        return {k: self._password[k] for k in ("token", "name", "wrong")} if self._password else None
+
+    def _unlock(self, file: dict, held, **more) -> tuple[int, datetime | None]:
+        """A downloaded archive with a password: asked for until it opens or the person gives up."""
+        wrong = False
+        while text := self._ask_password(file["name"], wrong):
+            self._emit({"type": "download", "state": "unpack", "df_id": file["df_id"], "name": file["name"], **more})
+            try:
+                folder = downloader.unpack(held.file, held.work, self._download_cancel, [text])
+                return self._put_download(file, held.work, folder), held.date
+            except library.PasswordNeeded:
+                wrong = True
+        raise library.PasswordNeeded(str(held))
+
+    def _download_one(self, file: dict, hold: bool = False, **more) -> tuple[int, datetime | None]:
+        """Fetch one archive and put the game into the catalog: its id there, and the date of the file.
+        hold: one that needs a password is raised with what was downloaded, for _unlock; otherwise it is asked for now."""
+        work_dir, game = None, (self._db.df_game(file["df_id"]) if file["df_id"] else None) or {}
+        told = [file["url"], file["name"], file["title"], game.get("url") or "", *(e["title"] for e in (self._db.fa_for_df(file["df_id"]) if file["df_id"] else []))]
         try:
             work_dir, folder, file_date = downloader.fetch_and_unpack(
-                file["url"], self._staging(), cancel=self._download_cancel,
+                file["url"], self._staging(), cancel=self._download_cancel, passwords=library.published_passwords(*told), keep=True,
                 progress=lambda got, total, speed: self._emit(
                     {"type": "download", "state": "unpack" if got < 0 else "progress", "df_id": file["df_id"], "name": file["name"],
                      "received": got, "total": total, "speed": speed, **more}))
-            # Archive files are named by id ("1200.zip"): name the version folder after the title.
-            if file["title"] and folder.parent == work_dir and re.fullmatch(r"\d+", folder.name):
-                renamed = folder.with_name(library.safe_folder_name(file["title"]))
-                folder.rename(renamed)
-                folder = renamed
-            entry = self._register_one(folder, file["df_id"], self._catalog_root(), "move",
-                                       *(() if file["df_id"] else (file["name"], file["author"])))
-            if file.get("fa_id"):
-                self._db.update_owned(entry["id"], fa_id=file["fa_id"])
-            return entry["id"], file_date
+            return self._put_download(file, work_dir, folder), file_date
+        except library.PasswordNeeded as held:
+            if hold:
+                raise
+            work_dir = getattr(held, "work", None)
+            return self._unlock(file, held, **more)
         finally:
             if work_dir is not None:
                 shutil.rmtree(work_dir, ignore_errors=True)
@@ -1500,69 +1547,85 @@ class Api:
         return {"df_id": df_id, "name": name, "url": page, "why": "discord" if host == "cdn.discordapp.com" else "page" if page else "none", "host": host}
 
     def _pack_rows(self) -> dict[str, list[dict]]:
-        """{pack: every entry of its list once}, with whether it is here ("owned"), comes by itself ("auto") and the page there is
-        otherwise. "url": what a click opens. "tiers": the keys of the places in the list where it stands. The pack page and the dialog that downloads
-        both count from this."""
+        """{pack: the rows (_rows) of its list}. The pack page and the dialog that downloads both count from this."""
+        return self._rows({p["id"]: [(f"{p['id']}/{part['name']}/{t['name']}", g) for part in p["parts"] for t in part["tiers"] for g in t["games"]] for p in packs.every()})
+
+    def _author_rows(self, name: str) -> list[dict]:
+        """The same for every game of an author, as if they were a pack."""
+        choices = packs.choices()
+        entries = [choices.get(f"df:{g['id']}") or {"df": g["id"]} for g in self._db.games_by_authors(self._aliases_of([name]))]
+        return self._rows({"": [("", e) for e in entries]})[""]
+
+    def _rows(self, lists: dict[str, list[tuple[str, dict]]]) -> dict[str, list[dict]]:
+        """For lists of (place, entry of packs.py) every entry once, with whether it is here ("owned"), comes by itself ("auto") and the page
+        there is otherwise. "url": what a click opens. "tiers": the places in the list where it stands."""
         links, here = self._db.fa_links(), self._here()
         here = {**{main: here[other] for other, main in packs.twins().items() if other in here}, **here}
-        games = self._db.df_games_by_id({int(k[3:]) for keys in packs.tiers().values() for k in keys if k.startswith("df:")})
+        games = self._db.df_games_by_id({e["df"] for entries in lists.values() for _, e in entries if e.get("df")})
         direct = lambda urls: any(fa_api.link_kind(u) == "direct" for u in urls)
         page = lambda urls: next((u for u in urls if u.startswith("http")), "")
         out = {}
-        for pack in packs.every():
+        for which, entries in lists.items():
             rows = {}
-            for part in pack["parts"]:
-                for tier in part["tiers"]:
-                    for entry in tier["games"]:
-                        key, place = packs.ref(entry), f"{pack['id']}/{part['name']}/{tier['name']}"
-                        if key in rows:
-                            rows[key]["tiers"].append(place)
-                            continue
-                        urls, auto, name, title, about = [entry.get("url") or ""], False, entry.get("title") or "", "", ""
-                        if key.startswith("df:"):
-                            game = games.get(entry["df"])
-                            if game is None:
-                                continue
-                            name, auto = game["name"], bool(packs.old_file(game["id"]) or game["id"] in packs.extra_files())
-                            urls = [*links.get(game["id"], ()), "" if entry.get("gone") else game.get("url") or "", *urls]
-                        elif key.startswith("fa:"):
-                            there = self._db.fa_game(entry["fa"])
-                            urls, title, about = [there["url"] if there else "", *urls], self._fa_name(there) if there else "", (there or {}).get("page_url") or ""
-                        else:
-                            auto = bool(packs.old_file(key))
-                        auto = auto or (not key.startswith("name:") and direct(urls))
-                        rows[key] = {**self._page_row(entry.get("df"), name, page(urls)), "key": key, "title": title or name, "about": about,
-                                     "tiers": [place], "auto": auto, "owned": key in here, "owned_id": here.get(key), "versions": bool(entry.get("or"))}
-            out[pack["id"]] = list(rows.values())
+            for place, entry in entries:
+                key = packs.ref(entry)
+                if key in rows:
+                    rows[key]["tiers"].append(place)
+                    continue
+                urls, auto, name, title, about = [entry.get("url") or ""], False, entry.get("title") or "", "", ""
+                if key.startswith("df:"):
+                    game = games.get(entry["df"])
+                    if game is None:
+                        continue
+                    name, auto = game["name"], bool(packs.old_file(game["id"]) or game["id"] in packs.extra_files())
+                    urls = [*links.get(game["id"], ()), "" if entry.get("gone") else game.get("url") or "", *urls]
+                elif key.startswith("fa:"):
+                    there = self._db.fa_game(entry["fa"])
+                    urls, title, about = [there["url"] if there else "", *urls], self._fa_name(there) if there else "", (there or {}).get("page_url") or ""
+                else:
+                    auto = bool(packs.old_file(key))
+                auto = auto or (not key.startswith("name:") and direct(urls))
+                rows[key] = {**self._page_row(entry.get("df"), name, page(urls)), "key": key, "title": title or name, "about": about,
+                             "tiers": [place], "auto": auto, "owned": key in here, "owned_id": here.get(key), "versions": bool(entry.get("or"))}
+            out[which] = list(rows.values())
         return out
+
+    @staticmethod
+    def _to_get(rows: list[dict]) -> dict:
+        """What a click on "download" asks for, what is left to do by hand, what nobody can get any more, and what is here and has other versions."""
+        todo = [r for r in rows if not r["owned"]]
+        return {"keys": [r["key"] for r in todo if r["auto"]], "left": [r["key"] for r in todo if not r["auto"] and r["why"] != "none"],
+                "more": [r["key"] for r in rows if r["owned"] and r["versions"]], "gone": [r["key"] for r in todo if not r["auto"] and r["why"] == "none"]}
 
     def _catalog_room(self) -> int:
         root = self._catalog_root()
         return shutil.disk_usage(next(p for p in (root, *root.parents) if p.exists())).free
 
-    def bulk_plan(self, keys: list[str], tiers: list[str] | None = None) -> dict:
-        """tiers: the parts of a pack the keys come from. Then what cannot be downloaded is told from the list itself, which also
-        names games that no site has."""
+    def bulk_plan(self, keys: list[str], tiers: list[str] | None = None, author: str = "") -> dict:
+        """tiers: the parts of a pack the keys come from, or author: whose games they are. Then what cannot be downloaded is told from the
+        list itself, which also names games that no site has."""
         found, choices = self._bulk(keys), []
-        if tiers:
-            rows = list({r["key"]: r for rows in self._pack_rows().values() for r in rows if not set(tiers).isdisjoint(r["tiers"])}.values())
+        if tiers or author:
+            rows = self._author_rows(author) if author else \
+                list({r["key"]: r for rows in self._pack_rows().values() for r in rows if not set(tiers).isdisjoint(r["tiers"])}.values())
             left = {r["key"]: r for r in rows if not r["auto"] and not r["owned"]}
-            choices = self._choices(found, set(tiers), {r["key"]: r for r in rows})
+            entries = [packs.choices().get(r["key"], {}) for r in rows] if author else \
+                [g for p in packs.every() for part in p["parts"] for t in part["tiers"] if f"{p['id']}/{part['name']}/{t['name']}" in tiers for g in t["games"]]
+            choices = self._choices(found, entries, {r["key"]: r for r in rows})
             found["pages"] = [r for r in left.values() if r["key"] not in {c["key"] for c in choices}]
             found["have"] = sum(r["owned"] for r in rows)
         return {"count": len(found["files"]), "size": sum(f["size"] for f in found["files"]), "unknown": sum(not f["size"] for f in found["files"]),
                 "need": self._room_for(sum(f["size"] for f in found["files"])), "have": found["have"], "pages": found["pages"], "choices": choices,
-                "all": len(rows) if tiers else len(found["files"]) + found["have"] + len(found["pages"]),
+                "all": len(rows) if tiers or author else len(found["files"]) + found["have"] + len(found["pages"]),
                 "free": self._catalog_room(), "busy": self._download_lock.locked()}
 
-    def _choices(self, found: dict, tiers: set[str], rows: dict[str, dict]) -> list[dict]:
-        """The games of these where another version can be downloaded instead or as well. An option without a key has only a page.
+    def _choices(self, found: dict, entries: list[dict], rows: dict[str, dict]) -> list[dict]:
+        """The games of these entries where another version can be downloaded instead or as well. An option without a key has only a page.
         rows: the list, by key. "apart": the options are games of their own; "counts": to have it is to have the entry.
         Of a game that is here already the other versions can still be had: "have", with "had" at those known to be here."""
         files, here = {f["key"]: f for f in found["files"]}, self._here()
         owned, got, out = lambda key: bool((rows.get(key) or {}).get("owned")), self._versions_here(), []
-        listed = {packs.ref(g): g for p in packs.every() for part in p["parts"] for t in part["tiers"] if f"{p['id']}/{part['name']}/{t['name']}" in tiers
-                  for g in t["games"] if g.get("or")}  # what one list means, another may not
+        listed = {packs.ref(g): g for g in entries if g.get("or")}  # what one list means, another may not
         again = [k for k in listed if owned(k)]
         files.update({f["key"]: f for f in self._bulk(again, again)["files"]})
         for key, entry in listed.items():
@@ -1598,10 +1661,9 @@ class Api:
         """An archive and what comes out of it, and a gigabyte that is always left on the disk."""
         return size * 2 + 1024 ** 3
 
-    def bulk_start(self, keys: list[str], name: str, folder: str = "", tiers: list[str] | None = None, again: list[str] | None = None) -> bool:
+    def bulk_start(self, keys: list[str], name: str, tiers: list[str] | None = None, again: list[str] | None = None, author: str = "") -> bool:
         """One after the other, never several at the same time: the files come from a site run by volunteers.
-        folder: the tag the new games get, made when there is none of that name.
-        tiers: the parts of a pack (packs.py) that the catalog shows from now on."""
+        tiers: the parts of a pack (packs.py) that the catalog shows from now on. author: the same for all games of an author."""
         if self._download_lock.locked():
             return False
         files = self._bulk(keys, again)["files"]
@@ -1609,11 +1671,18 @@ class Api:
             return False
         if tiers:
             self.show_packs(tiers)
+        if author:
+            self.show_author(author)
         self._download_cancel.clear()
 
         def work():
             with self._download_lock:
-                done, failed, in_a_row, end, group, came = 0, [], 0, "done", None, []
+                done, failed, in_a_row, end, came, locked = 0, [], 0, "done", [], []
+
+                def arrived(file, owned_id, file_date, url):
+                    self._wiki_after_download(owned_id, file_date, url)
+                    came.append(owned_id)
+                    self.version_here(file["key"], owned_id)
                 for at, file in enumerate(files, 1):
                     more = {"batch": {"name": name, "at": at, "of": len(files)}}
                     if self._catalog_room() < self._room_for(file["size"]):
@@ -1623,26 +1692,22 @@ class Api:
                     try:
                         for n, url in enumerate(file["urls"], 1):  # another place when the first does not answer
                             try:
-                                owned_id, file_date = self._download_one({**file, "url": url}, **more)
+                                owned_id, file_date = self._download_one({**file, "url": url}, hold=True, **more)
                                 break
-                            except InterruptedError:
+                            except (InterruptedError, library.PasswordNeeded):
                                 raise
                             except Exception:
                                 if n == len(file["urls"]):
                                     raise
                                 traceback.print_exc()
-                        self._wiki_after_download(owned_id, file_date, url)
-                        came.append(owned_id)
-                        self.version_here(file["key"], owned_id)
-                        if folder:  # made with the first game, and not again when the person deletes it meanwhile
-                            group = group or next((g["id"] for g in self._db.groups() if g["name"] == folder and not g["is_set"] and not g["pack"]), None) \
-                                or self.add_group(folder, FOLDER_COLORS[len(self._db.groups()) % len(FOLDER_COLORS)])
-                            self.tag_games([owned_id], group)
+                        arrived(file, owned_id, file_date, url)
                         done, in_a_row = done + 1, 0
                         self._emit({"type": "download", "state": "added", "df_id": file["df_id"], "name": file["name"], **more})
                     except InterruptedError:
                         end = "cancelled"
                         break
+                    except library.PasswordNeeded as exc:  # asked for at the end: the others do not wait for the answer
+                        locked.append(({**file, "url": url}, exc, more))
                     except Exception:
                         traceback.print_exc()
                         failed.append(file["name"])
@@ -1653,6 +1718,19 @@ class Api:
                     if at < len(files) and self._download_cancel.wait(1):
                         end = "cancelled"
                         break
+                for file, held, more in locked:
+                    try:
+                        if end == "cancelled":
+                            raise held
+                        arrived(file, *self._unlock(file, held, **more), file["url"])
+                        done += 1
+                        self._emit({"type": "download", "state": "added", "df_id": file["df_id"], "name": file["name"], **more})
+                    except InterruptedError:
+                        end = "cancelled"
+                    except Exception as exc:
+                        failed.append(f"{file['name']}（{self._tr(str(exc))}）" if isinstance(exc, library.PasswordNeeded) else file["name"])
+                    finally:
+                        shutil.rmtree(held.work, ignore_errors=True)
                 self._emit({"type": "download", "state": "batch", "end": end, "name": name, "done": done, "of": len(files), "failed": failed,
                             "choose": self._to_choose(came)})
 
@@ -1682,6 +1760,22 @@ class Api:
         now, ours = self._packs_shown(), [t for key in tiers or [] for t in packs.under(str(key))]
         self._db.set_meta("catalog_packs", [*now, *(t for t in ours if t not in now)] if on else [t for t in now if t not in ours])
 
+    def show_author(self, name: str, on: bool = True) -> None:
+        """The games of an author stand in the catalog like a pack. New ones come to it by themselves."""
+        names = {n.casefold() for n in self._aliases_of([str(name)])}
+        others = [n for n in self._db.get_meta("author_packs") or [] if n.casefold() not in names]
+        self._db.set_meta("author_packs", [*others, str(name)] if on else others)
+
+    def _author_nodes(self) -> list[dict]:
+        """The authors shown in the catalog, like packs.nodes. Two names that were joined since are one."""
+        out, seen = [], set()
+        for name in self._db.get_meta("author_packs") or []:
+            names = {n.casefold() for n in self._aliases_of([name])}
+            if seen.isdisjoint(names):
+                out.append({"key": f"au:{name}", "name": name, "parent": None, "depth": 0, "games": [f"df:{g['id']}" for g in self._db.games_by_authors(self._aliases_of([name]))]})
+            seen |= names
+        return out
+
     def _packs_shown(self) -> list[str]:
         """The keys of the tiers, by their names of now."""
         was = {"nhof/Consistency/HoF": "nhof/Consistency/All", "nhof/Consistency/EX": "nhof/Consistency +/All", "vocaloid/Bounties/Bounties": "vocaloid/All/Bounties",
@@ -1692,7 +1786,7 @@ class Api:
 
     def _catalog_packs(self, items: list[dict]) -> list[dict]:
         """The packs shown in the catalog (packs.nodes), each with its games of the catalog, and how many of the list are here and cleared."""
-        nodes = packs.nodes(self._packs_shown())
+        nodes = packs.nodes(self._packs_shown()) + self._author_nodes()
         self._db.keep_pack_groups({n["key"]: (n["name"], FOLDER_COLORS[i % len(FOLDER_COLORS)]) for i, n in enumerate(n for n in nodes if not n["parent"])})
         here, fa_only = {}, {loose(self._fa_name(e)): k for k, e in self._fa_only().items()} if nodes else {}
         for item in items:
@@ -1833,7 +1927,7 @@ class Api:
                 webview.FileDialog.OPEN, file_types=(self._tr("圧縮ファイル") + f" ({exts})", self._tr("すべてのファイル") + " (*.*)"))
         return (result[0] if isinstance(result, (list, tuple)) else result) if result else None
 
-    def update_prepare(self, owned_id: int, path: str) -> dict:
+    def update_prepare(self, owned_id: int, path: str, password: str = "") -> dict:
         """Unpack the new version to a staging folder and list the save files to carry over.
         Nothing in the catalog changes until update_commit."""
         item = self._db.owned(int(owned_id))
@@ -1859,7 +1953,11 @@ class Api:
                 shutil.copytree(source, staged)
             elif source.suffix.lower() in library.ARCHIVE_EXTS:
                 staged = work / library.safe_folder_name(source.stem or "game")
-                library.extract_archive(source, staged)
+                try:
+                    library.extract_archive(source, staged, passwords=[password] if password else None)
+                except library.PasswordNeeded:  # the page asks for it and comes again
+                    shutil.rmtree(work, ignore_errors=True)
+                    return {"locked": True}
                 staged = library.extracted_root(staged)
             else:
                 raise ValueError("圧縮ファイルかフォルダを選んでください")
@@ -1933,7 +2031,7 @@ class Api:
             "folder": library.catalog_folder_name(game["name"], game.get("authors") or [], namesake),
         }
 
-    def analyze_paths(self, paths: list[str]) -> dict:
+    def analyze_paths(self, paths: list[str], password: str = "") -> dict:
         """Turn dropped or chosen folders and archives into registration rows for the review screen.
         Archives are unpacked here: add_cancel or register clears that away again."""
         sources, skipped, works, urls = [], [], [], {}  # sources: (folder, name to show, from an archive)
@@ -1973,14 +2071,15 @@ class Api:
                     work = Path(tempfile.mkdtemp(prefix="add-", dir=self._staging()))
                     self._adds[work] = {"file": Path(raw), "games": 0}
                     path = work / library.safe_folder_name(path.stem or "game")
-                    library.extract_archive(Path(raw), path)
+                    library.extract_archive(Path(raw), path, passwords=[password] if password else None)
                     path = library.extracted_root(path)
                     named = path.with_name(library.safe_folder_name(Path(raw).stem))  # the archive's name says more than a folder in it
                     if not Path(raw).stem.isdigit() and not named.exists():
                         path = path.rename(named)
                 except Exception as exc:
                     traceback.print_exc()
-                    skipped.append({"path": raw, "reason": f"展開できませんでした：{exc}"})
+                    locked = isinstance(exc, library.PasswordNeeded)  # the page asks for it and comes again
+                    skipped.append({"path": raw, "reason": str(exc) if locked else f"展開できませんでした：{exc}", "locked": locked})
                     self.add_cancel([work.name] if work else [])
                     continue
             kind = library.classify(path)
@@ -2894,7 +2993,6 @@ class Api:
                 for t in part["tiers"]:
                     key = f"{p['id']}/{part['name']}/{t['name']}"
                     there = [r for r in mine if key in r["tiers"]]
-                    todo = [r for r in there if not r["owned"]]
                     games = next(cards)
                     for g in games:  # the row knows more: another version that counts as the game, and the page of one that no site has
                         row = by_key.get(g["key"]) or {}
@@ -2903,11 +3001,7 @@ class Api:
                             g["marks"] = sorted([*g["marks"], "clear"])
                         if not g["df_id"]:
                             g.update(url=row.get("url") or "", why=row.get("why") or "none")
-                    made.append({"name": t["name"], "key": key, "games": games, "of": len(there), "shown": key in shown,
-                                 # what a click on "download" asks for, what is left to do by hand, and what nobody can get any more
-                                 "keys": [r["key"] for r in todo if r["auto"]], "left": [r["key"] for r in todo if not r["auto"] and r["why"] != "none"],
-                                 "more": [r["key"] for r in there if r["owned"] and r["versions"]],
-                                 "gone": [r["key"] for r in todo if not r["auto"] and r["why"] == "none"]})
+                    made.append({"name": t["name"], "key": key, "games": games, "of": len(there), "shown": key in shown, **self._to_get(there)})
                 keys = {t["key"] for t in made}
                 parts.append({"name": part["name"], "tiers": made, "of": sum(not keys.isdisjoint(r["tiers"]) for r in mine)})
             new = {i if ":" in i else f"df:{i}" for i in added.get(p["id"], {})}
@@ -3080,16 +3174,16 @@ class Api:
     def author_page(self, name: str) -> dict:
         names = self._aliases_of([name])
         games = self._decorate(self._db.games_by_authors(names))
-        items = {}
-        for item in self._db.list_owned():
-            items.setdefault(item.get("df_id"), item["id"])
-        records = self._db.records()
+        rows = self._author_rows(name)
+        items, cleared = {r["df_id"]: r["owned_id"] for r in rows}, self._cleared_of({r["key"] for r in rows})
         for game in games:
             game["owned_id"] = items.get(game["id"])
-            if (records.get(f"df:{game['id']}") or {}).get("cleared_at") and "clear" not in game["marks"]:
+            game["owned"] = game["owned_id"] is not None
+            if f"df:{game['id']}" in cleared and "clear" not in game["marks"]:
                 game["marks"].append("clear")
-        followed = {n.casefold() for n in self._follows()["authors"]}
-        return {"name": name, "names": names, "games": games, "following": name.casefold() in followed}
+        followed, folded = {n.casefold() for n in self._follows()["authors"]}, {n.casefold() for n in names}
+        return {"name": name, "names": names, "games": games, "following": name.casefold() in followed, "get": self._to_get(rows),
+                "shown": any(n.casefold() in folded for n in self._db.get_meta("author_packs") or [])}
 
     def author_search(self, query: str) -> list[dict]:
         return self._db.author_names(query)

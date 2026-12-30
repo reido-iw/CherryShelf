@@ -1,4 +1,4 @@
-"""Write packs.json: the games of the five Fangame Skill Rating trackers and of five other lists.
+"""Write packs.json: the games of the five Fangame Skill Rating trackers and of seven other lists.
 
     python tools/make_packs.py <cherryshelf.sqlite3>       writes cherryshelf/packs.json; the database is only read
     python tools/make_packs.py --feed FOLDER --out OUT     daily, on GitHub (.github/workflows/data.yml), with the list just made there
@@ -49,6 +49,8 @@ NHOF, VOCALOID, MONTHLY = ("1xUM8U5BJYg6mf82FBGa2JHe9iaPr9fqckEBMhNctUMM", "1U0a
 NHOF_EX = "1iG3qlSLIpUVRuL6WHPk1lT2mvIFiOkYRV9FbPYY3Aaw"
 BFF = "https://iwbff.neocities.org/"
 CHANGING = ("ahof", "nhof", "vocaloid", "monthly")
+# Challenges that are over (k2.fangam.es, k3.fangam.es): each title with its DF id, stage by stage as on their pages
+FIXED = json.loads((Path(__file__).resolve().parent / "pack_fixed.json").read_text(encoding="utf-8"))
 # Titles the lists write differently, or that several games have: the DF id, and the entry of Fangame Library when it is not
 # tied to that game. Where there are namesakes, the file the tracker links to was compared by its size.
 KNOWN = json.loads((Path(__file__).resolve().parent / "pack_titles.json").read_text(encoding="utf-8"))
@@ -207,7 +209,8 @@ def write(found: list, ports: dict, out: Path) -> None:
     old = {p["id"]: p for p in json.loads(path.read_text(encoding="utf-8"))["packs"]} if path.is_file() else {}
     count = lambda pack: sum(len(t["games"]) for part in pack["parts"] for t in part["tiers"])  # noqa: E731
     packs, read = [], dict(found)
-    for number, pack in [(n, read[n]) for n in read if n not in old] + [(n, read.get(n, p)) for n, p in old.items()]:
+    for number in dict.fromkeys([*read, *old]):
+        pack = read.get(number, old.get(number))
         if pack is None or (number in old and count(pack) < count(old[number]) * 0.8):
             print("KEPT AS IT WAS:", number, "not read" if pack is None else f"{count(old[number])} -> {count(pack)}")
             pack = old.get(number)
@@ -319,6 +322,9 @@ def make(db, only: tuple | None = None) -> tuple[list[tuple[str, dict | None]], 
         names_ = [r[at + 1][0] for r in rows if len(r) > at + 1 and r[at][0].isdigit() and r[at + 1][0]]
         return [hall(re.sub(r"\s+(?:Deathless|No Save|- \d+ times in a row)$", "", n, flags=re.I)) for n in names_]
 
+    def climb(c: dict) -> dict:
+        return pack(c["id"], c["name"], c["short"], c["page"], [("All", [(stage, [{"df": number} for _, number in games]) for stage, games in c["stages"]])])
+
     def festival() -> dict:
         with urlopen(Request(BFF, headers={"User-Agent": "Mozilla/5.0"}), timeout=60) as response:
             page = re.sub(r"<!--.*?-->", "", response.read().decode("utf-8"), flags=re.S)
@@ -380,10 +386,11 @@ def make(db, only: tuple | None = None) -> tuple[list[tuple[str, dict | None]], 
                   "| not on DF:", [g["title"] + (" [FA]" if "fa" in g else "") for t in part["tiers"] for g in t["games"] if "df" not in g])
         return number, found
 
-    jobs = [(t[0], lambda t=t: tracker_pack(*t)) for t in TRACKERS] + [("ahof", ahof), ("nhof", nhof), ("vocaloid", vocaloid), ("bff", festival), ("monthly", monthly)]
+    jobs = [(t[0], lambda t=t: tracker_pack(*t)) for t in TRACKERS] + [("ahof", ahof), ("nhof", nhof), ("vocaloid", vocaloid),
+                                                                     *((c["id"], lambda c=c: climb(c)) for c in FIXED), ("bff", festival), ("monthly", monthly)]
     if only is not None:  # the others are not read again, only looked at for games that have a page or a file now
         now = {p["id"]: p for p in json.loads((ROOT / "cherryshelf" / "packs.json").read_text(encoding="utf-8"))["packs"]}
-        jobs = [(n, work if n in only else lambda n=n: now[n]) for n, work in jobs if n in only or n in now]
+        jobs = [(n, work if n in only or n in {c["id"] for c in FIXED} else lambda n=n: now[n]) for n, work in jobs if n in only or n in now or n in {c["id"] for c in FIXED}]
     with ThreadPoolExecutor(3) as pool:
         return list(pool.map(lambda job: one(*job), jobs)), ports
 

@@ -30,7 +30,9 @@
 
 ![パックの画面](docs/packs-ja.webp)
 
-FSR（Adventure、Needle、Avoidance、Sudoku、Precision）、Avoidance Hall of Fame、Needle Hall of Fame、VocAvoidance、Beginner Fangame Festival、Monthly Avoidance Challengeの作品を、区分ごとに見られます。持っている数とクリアした数が分かり、まだ持っていない作品はまとめてダウンロードできます。移植版や修正版がある作品は、バージョンを選べます。
+FSR（Adventure、Needle、Avoidance、Sudoku、Precision）、Avoidance Hall of Fame、Needle Hall of Fame、VocAvoidance、K2 Savage Mountain Challenge、K3 Storm Peak Challenge、Beginner Fangame Festival、Monthly Avoidance Challengeの作品を、区分ごとに見られます。持っている数とクリアした数が分かり、まだ持っていない作品はまとめてダウンロードできます。移植版や修正版がある作品は、バージョンを選べます。
+
+作者のページでも、その作者の作品をまとめてダウンロードしたり、パックと同じようにカタログに表示したりできます。
 
 ### 統計
 

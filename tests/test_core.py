@@ -8,6 +8,7 @@ import sys
 import tempfile
 import time
 import unittest
+import zipfile
 from unittest import mock
 from pathlib import Path
 
@@ -160,6 +161,22 @@ class FileTests(unittest.TestCase):
         broken.write_bytes(archive.read_bytes()[:-40])
         with self.assertRaises(RuntimeError):
             library.extract_archive(broken, self.root / "outb")
+
+    def test_a_password_the_maker_published_opens_the_archive(self):
+        import subprocess
+        self.assertEqual(library.published_passwords("https://x/(password=companion)I+Wanna+Ver+1.01.zip/file", "NAPG+-+password+=+napg.zip/file", "Games (Password is 29)", "I wanna pass the test"),
+                         ["companion", "napg", "napg.zip", "29"])
+        source = self.root / "src" / "Game"
+        source.mkdir(parents=True)
+        (source / "Game.exe").write_bytes(b"MZ" * 5000)
+        for kind in ("zip", "7z"):
+            archive = self.root / f"1.{kind}"
+            subprocess.run([str(library._SEVENZIP), "a", "-pcompanion", str(archive), str(source)], check=True, capture_output=True, creationflags=library._NO_WINDOW)
+            library.extract_archive(archive, self.root / f"ok-{kind}", passwords=["wrong", "companion"])
+            self.assertEqual((self.root / f"ok-{kind}" / "Game" / "Game.exe").read_bytes(), b"MZ" * 5000)
+            for passwords in (None, ["wrong"]):
+                with self.assertRaises(library.PasswordNeeded):
+                    library.extract_archive(archive, self.root / f"no-{kind}", passwords=passwords)
 
     def test_zip_extraction_handles_shift_jis_names_and_wrappers(self):
         import zipfile
@@ -1192,10 +1209,25 @@ class SaveTests(unittest.TestCase):
 
     def test_the_packs(self):
         ids = [p["id"] for p in self.api.packs()]
-        self.assertEqual(ids, ["clear", "needle", "avoidance", "sudoku", "precision", "ahof", "nhof", "vocaloid", "bff", "monthly"])
+        self.assertEqual(ids, ["clear", "needle", "avoidance", "sudoku", "precision", "ahof", "nhof", "vocaloid", "k2", "k3", "bff", "monthly"])
+        self.assertEqual([[len(t["games"]) for part in p["parts"] for t in part["tiers"]] for p in self.module.packs.every() if p["id"] in ("k2", "k3")],
+                         [[1, 10, 10, 10, 10, 10, 10, 1], [2, 12, 12, 12, 12, 1]])
         for pack in self.api.packs():
             for part in pack["parts"]:
                 self.assertTrue(part["tiers"], (pack["id"], part["name"]))
+
+    def test_a_newer_list_without_a_pack_that_came_with_the_program(self):
+        packs = self.module.packs
+        own = json.loads((packs.HERE / "packs.json").read_text(encoding="utf-8"))
+        extra = {**own["packs"][0], "id": "new", "name": "New"}
+        first = {**own["packs"][0], "name": "Changed"}
+        path = self.dir / "packs.json"
+        path.write_text(json.dumps({**own, "made_at": "2999", "packs": [extra, first, *(p for p in own["packs"][1:] if p["id"] not in ("k2", "k3"))]}), encoding="utf-8")
+        before = packs._newer
+        self.addCleanup(lambda: packs.use(before))
+        packs.use(path)
+        self.assertEqual([p["id"] for p in packs.every()], [p["id"] for p in own["packs"]] + ["new"])
+        self.assertEqual(packs.every()[0]["name"], "Changed")
 
     def test_a_file_the_archive_does_not_tie_to_the_game(self):
         db = self.api._db
@@ -1237,6 +1269,50 @@ class SaveTests(unittest.TestCase):
         self.api.remove_exe(game, "Harder.exe")  # one always stays
         self.assertEqual(starts()[1], ["Harder.exe"])
 
+    def test_a_download_asks_for_the_password_it_does_not_know(self):
+        import subprocess
+        library, downloader, db = self.module.library, self.module.downloader, self.api._db
+        self.api._catalog_root().mkdir(parents=True, exist_ok=True)
+        source = self.dir / "src" / "Game"
+        source.mkdir(parents=True)
+        (source / "Game.exe").write_bytes(b"MZ" * 500)
+        subprocess.run([str(library._SEVENZIP), "a", "-popen me", str(self.dir / "7.zip"), str(source)], check=True, capture_output=True, creationflags=library._NO_WINDOW)
+        db.upsert_df_games([{"id": 7, "name": "I wanna Alpha"}, {"id": 8, "name": "I wanna Beta"}])
+        entry = {"df_id": None, "wiki_id": None, "creator": "", "tags": [], "engine": "", "release_date": "", "file_size": 5, "screenshots": [], "page_url": ""}
+        db.replace_fa_games([{**entry, "id": i, "df_id": i, "title": n, "url": f"https://file.fangame-archive.com/Game/{i}.zip"} for i, n in ((7, "I wanna Alpha"), (8, "I wanna Beta"))])
+        fetched, events, answers = [], [], []
+
+        def download(url, folder, **_more):
+            fetched.append(url)
+            folder.mkdir(parents=True, exist_ok=True)
+            if url.endswith("7.zip"):
+                return Path(shutil.copy2(self.dir / "7.zip", folder)), None
+            with zipfile.ZipFile(folder / "8.zip", "w") as bundle:
+                bundle.writestr("Beta/Beta.exe", b"MZ")
+            return folder / "8.zip", None
+
+        def emit(event):
+            events.append(event)
+            if event["type"] == "password" and not event.get("gone"):
+                self.api.password_give(event["token"], answers.pop(0))
+        with mock.patch.object(downloader, "download", download), mock.patch.object(self.api, "_emit", emit), \
+                mock.patch.object(self.api, "_run", lambda name, work: work()), mock.patch.object(self.api._download_cancel, "wait", lambda s: False):
+            answers[:] = ["no", " open me "]
+            self.api.bulk_start(["df:7", "df:8"], "x")  # the one with the password waits until the other is here
+            self.assertEqual([e["wrong"] for e in events if e["type"] == "password"], [False, True])
+            self.assertEqual([e["name"] for e in events if e.get("state") == "added"], ["I wanna Beta", "I wanna Alpha"])
+            self.assertEqual((events[-1]["done"], events[-1]["failed"], len(fetched)), (2, [], 2))
+            self.assertEqual(sorted(o["title"] for o in db.list_owned()), ["I wanna Alpha", "I wanna Beta"])
+            answers[:] = [""]
+            self.api.download_start(7, "https://file.fangame-archive.com/Game/7.zip")
+            self.assertEqual((events[-1]["state"], events[-1]["message"]), ("failed", "パスワードが必要なファイルです"))
+            answers[:] = ["open me"]
+            self.api.download_start(7, "https://file.fangame-archive.com/Game/7.zip")
+            self.assertEqual([e["state"] for e in events if e.get("state") in ("done", "failed")][-1], "done")
+        self.assertEqual(list(self.api._staging().glob("*")) if self.api._staging().exists() else [], [])
+        self.assertTrue(self.api.analyze_paths([str(self.dir / "7.zip")])["skipped"][0]["locked"])
+        self.assertEqual(len(self.api.analyze_paths([str(self.dir / "7.zip")], "open me")["rows"]), 1)
+
     def test_many_downloads(self):
         db, file = self.api._db, "https://file.fangame-archive.com/%d.zip"
         db.upsert_df_games([{"id": 5, "name": "I wanna Alpha"}, {"id": 6, "name": "I wanna Beta", "url": "https://x.y/page"},
@@ -1251,7 +1327,7 @@ class SaveTests(unittest.TestCase):
                          (2, 2000, 1, [("I wanna Beta", "https://x.y/page", "page", "x.y")]))
         events, asked = [], []
 
-        def fetch(url, staging, progress=None, cancel=None):
+        def fetch(url, staging, progress=None, cancel=None, **_more):
             asked.append(url)
             if url == file % 4:
                 raise OSError("gone")
@@ -1260,10 +1336,8 @@ class SaveTests(unittest.TestCase):
             return work, work / "1", None
         with mock.patch.object(self.module.downloader, "fetch_and_unpack", fetch), mock.patch.object(self.api, "_emit", events.append), \
                 mock.patch.object(self.api, "_run", lambda name, work: work()), mock.patch.object(self.api._download_cancel, "wait", lambda s: False):
-            self.assertTrue(self.api.bulk_start(keys, "x", "Pack"))
-            groups = {g["id"]: g["name"] for g in db.groups()}
-            self.assertEqual(sorted(([groups[i] for i in o["groups"]], o["title"]) for o in db.list_owned()),
-                             [([], "I wanna Gamma"), (["Pack"], "I wanna Alpha")])
+            self.assertTrue(self.api.bulk_start(keys, "x"))
+            self.assertEqual(sorted(o["title"] for o in db.list_owned()), ["I wanna Alpha", "I wanna Gamma"])
             end = events[-1]
             self.assertEqual((end["end"], end["done"], end["of"], end["failed"]), ("done", 1, 2, ["I wanna Delta"]))
             self.assertEqual(self.api.bulk_plan(keys)["count"], 1)  # the first is here now; the failed one can be tried again
@@ -1277,7 +1351,7 @@ class SaveTests(unittest.TestCase):
         db.upsert_df_games([{"id": 5, "name": "I wanna Alpha"}])
         db.replace_fa_games([{"id": 1, "df_id": 5, "title": "Alpha", "url": "https://file.fangame-archive.com/1.zip", "file_size": 7}])
 
-        def fetch(url, staging, progress=None, cancel=None):
+        def fetch(url, staging, progress=None, cancel=None, **_more):
             if "backblaze" not in url:
                 raise OSError("gone")
             work = Path(tempfile.mkdtemp(dir=self.dir))
@@ -1288,7 +1362,7 @@ class SaveTests(unittest.TestCase):
         with mock.patch.object(self.module.downloader, "fetch_and_unpack", fetch), mock.patch.object(self.api, "_emit", events.append), \
                 mock.patch.object(self.module.packs, "old_file", lambda i: old), mock.patch.object(self.module.packs, "tiers", lambda: {"clear/A-Side/Bronze": ["df:5"]}), \
                 mock.patch.object(self.api, "_run", lambda name, work: work()), mock.patch.object(self.api._download_cancel, "wait", lambda s: False):
-            self.api.bulk_start(["df:5"], "x", "", ["clear/A-Side/Bronze"])
+            self.api.bulk_start(["df:5"], "x", ["clear/A-Side/Bronze"])
             self.assertEqual((events[-1]["done"], events[-1]["failed"]), (1, []))
             game = db.list_owned()[0]
             self.assertEqual(game["groups"], [])  # the tag of a pack is not given, it follows the list
@@ -1346,7 +1420,7 @@ class SaveTests(unittest.TestCase):
         packs = self.module.packs
         pack = [{"id": "x", "name": "X", "short": "X", "page": "", "parts": [{"name": "All", "tiers": [{"name": "All", "games": [{"title": "Lost One"}]}]}]}]
 
-        def fetch(url, staging, progress=None, cancel=None):
+        def fetch(url, staging, progress=None, cancel=None, **_more):
             self.assertEqual(url, "https://f005.backblazeb2.com/file/fangame-archive/Lost%20One.zip")
             work = Path(tempfile.mkdtemp(dir=self.dir))
             make_game(work / "1")
@@ -1422,13 +1496,49 @@ class SaveTests(unittest.TestCase):
                 for made in (packs.every, packs.choices, packs.twins, packs.versions):
                     made.cache_clear()
 
+    def test_the_games_of_an_author_as_a_pack(self):
+        db, file = self.api._db, "https://file.fangame-archive.com/%d.zip"
+        db.upsert_df_games([{"id": 11552, "name": "Far away", "authors": ["Ann"]}, {"id": 6, "name": "Beta", "authors": ["ann2", "Bob"], "url": "https://x.y/page"},
+                            {"id": 7, "name": "Gamma", "authors": ["Ann"]}, {"id": 8, "name": "Delta", "authors": ["Bob"]}])
+        db.replace_fa_games([{"id": i, "df_id": d, "title": t, "url": file % i, "file_size": s} for i, d, t, s in
+                             ((1, 11552, "a", 5), (10259, None, "b", 9), (3, 8, "d", 7))])
+        self.api.author_merge("Ann", "ann2")
+        page = self.api.author_page("Ann")
+        self.assertEqual((page["get"], page["shown"]), ({"keys": ["df:11552"], "left": ["df:6"], "more": [], "gone": ["df:7"]}, False))
+        plan = self.api.bulk_plan(page["get"]["keys"], None, "Ann")
+        self.assertEqual((plan["count"], plan["size"], plan["have"], plan["all"], sorted((p["name"], p["why"]) for p in plan["pages"])), (1, 5, 0, 3, [("Beta", "page"), ("Gamma", "none")]))
+        self.assertEqual([[(o["key"], o["label"]) for o in c["options"]] for c in plan["choices"]], [[("df:11552", "通常版"), ("fa:10259", "Studio版")]])
+
+        def fetch(url, staging, progress=None, cancel=None, **_more):
+            work = Path(tempfile.mkdtemp(dir=self.dir))
+            make_game(work / "1")
+            return work, work / "1", None
+        with mock.patch.object(self.module.downloader, "fetch_and_unpack", fetch), mock.patch.object(self.api, "_run", lambda name, work: work()), \
+                mock.patch.object(self.api._download_cancel, "wait", lambda s: False), mock.patch.object(self.api, "_emit", lambda e: None):
+            self.api.bulk_start(["fa:10259"], "Ann", None, None, "Ann")
+        got = db.list_owned()[0]
+        shown = lambda: [(n["key"], n["games"], n["have"], n["of"]) for n in self.api.list_owned()["packs"]]
+        self.assertEqual((got["df_id"], shown()), (11552, [("au:Ann", [got["id"]], 1, 3)]))
+        self.assertEqual([(g["name"], g["pack"]) for g in db.groups()], [("Ann", "au:Ann")])
+        self.assertEqual((self.api.author_page("ann2")["shown"], self.api.author_page("Ann")["get"]["more"]), (True, ["df:11552"]))
+        db.upsert_df_games([{"id": 9, "name": "New", "authors": ["Ann"]}])  # a new game of the author comes to it
+        db.save_record("df:11552", cleared_at="2026-01-01")
+        node = self.api.list_owned()["packs"][0]
+        self.assertEqual((node["of"], node["cleared"]), (4, 1))
+        self.api.show_author("ann2")  # another name of the same person: still one
+        self.assertEqual([n["key"] for n in self.api.list_owned()["packs"]], ["au:ann2"])
+        self.api.show_packs(["clear"])
+        self.api.show_author("Ann", False)
+        self.assertEqual([n["key"] for n in self.api.list_owned()["packs"] if not n["parent"]], ["clear"])
+        self.assertEqual(len(db.list_owned()), 1)
+
     def test_two_versions_of_a_game_at_once(self):
         db = self.api._db
         db.upsert_df_games([{"id": 11552, "name": "I wanna fly the Far away"}])
         db.replace_fa_games([{"id": i, "df_id": d, "title": t, "url": f"https://file.fangame-archive.com/{i}.zip", "file_size": 7} for i, d, t in
                              ((1, 11552, "a"), (10259, None, "b"))])
 
-        def fetch(url, staging, progress=None, cancel=None):
+        def fetch(url, staging, progress=None, cancel=None, **_more):
             work = Path(tempfile.mkdtemp(dir=self.dir))
             make_game(work / "1")
             return work, work / "1", None
@@ -1453,7 +1563,7 @@ class SaveTests(unittest.TestCase):
         pack = [{"id": "x", "name": "X", "short": "X", "page": "", "parts": [{"name": "All", "tiers": [{"name": "One", "games": [
             {"fa": 9, "title": "I wanna Lap"}, {"title": "Hidden"}]}, {"name": "Two", "games": [{"title": "Josua", "url": "https://cdn.discordapp.com/a.exe"}]}]}]}]
 
-        def fetch(url, staging, progress=None, cancel=None):
+        def fetch(url, staging, progress=None, cancel=None, **_more):
             work = Path(tempfile.mkdtemp(dir=self.dir))
             make_game(work / "1")
             return work, work / "1", None
@@ -1467,7 +1577,7 @@ class SaveTests(unittest.TestCase):
             self.assertEqual([(g["title"], g["why"]) for t in away["parts"][0]["tiers"] for g in t["games"] if g["key"].startswith("name:")], [("Hidden", "none"), ("Josua", "discord")])
             plan = self.api.bulk_plan(["fa:9"], ["x/All/One", "x/All/Two"])  # the same number as on the page
             self.assertEqual((plan["count"], [g["name"] for g in plan["pages"]], plan["have"], away["of"]), (1, ["Hidden", "Josua"], 0, 3))
-            self.api.bulk_start(["fa:9"], "x", "", ["x/All/One"])
+            self.api.bulk_start(["fa:9"], "x", ["x/All/One"])
             item = db.list_owned()[0]
             self.assertEqual((item["df_id"], item["fa_id"], item["title"], item["author"]), (None, 9, "I wanna Lap", "Kid"))
             self.assertEqual((self.api.bulk_plan([], ["x/All/One"])["have"], self.api.packs()[0]["parts"][0]["tiers"][0]["games"][0]["owned_id"]), (1, item["id"]))
@@ -1493,7 +1603,7 @@ class SaveTests(unittest.TestCase):
             {"df": 1, "or": [{"fa": 2, "title": "A Studio", "label": "Studio"}, {"url": "https://e.x/a.zip", "title": "A en", "label": "en"}]}]}]}]}]
         got = []
 
-        def fetch(url, staging, progress=None, cancel=None):
+        def fetch(url, staging, progress=None, cancel=None, **_more):
             got.append(url)
             work = Path(tempfile.mkdtemp(dir=self.dir))
             make_game(work / f"v{len(got)}")
@@ -1664,6 +1774,8 @@ class NewsTests(unittest.TestCase):
     def test_versions(self):
         from cherryshelf.app_update import newer
         self.assertTrue(newer("v0.10.0", "0.9.3"))
+        self.assertTrue(newer("1.1.1", "1.1"))
+        self.assertTrue(newer("v1.2", "1.1.1"))
         self.assertTrue(newer("1.0", "0.9.9"))
         for same in ("0.6.0", "v0.6", "0.5.9", "data", ""):
             self.assertFalse(newer(same, "0.6.0"))
@@ -2658,4 +2770,4 @@ class PublicTests(unittest.TestCase):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main()

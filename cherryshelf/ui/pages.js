@@ -91,7 +91,7 @@ async function renderStats(opened = true) {
 /** Columns of one measure. The value shows over a column while the mouse is on it, in no room of its own. */
 function columns(box, items, empty, show) {
   const max = Math.max(...items.map((i) => i.value), 0);
-  box.innerHTML = max ? items.map((it) => `<${it.key != null ? `button data-key="${it.key}"` : "div"} class="col-hit" aria-label="${esc(`${it.name}：${show(it.value)}`)}"><span class="col-area" style="--h:${it.value ? Math.max(2, (it.value / max) * 100) : 0}%"><i></i>${it.value ? `<span class="col-val">${esc(show(it.value))}</span>` : ""}</span><span class="col-label">${esc(it.label)}</span></${it.key != null ? "button" : "div"}>`).join("")
+  box.innerHTML = max ? items.map((it) => `<${it.key != null ? `button data-key="${it.key}"` : "div"} class="col-hit" aria-label="${esc(`${it.name}${COLON}${show(it.value)}`)}"><span class="col-area" style="--h:${it.value ? Math.max(2, (it.value / max) * 100) : 0}%"><i></i>${it.value ? `<span class="col-val">${esc(show(it.value))}</span>` : ""}</span><span class="col-label">${esc(it.label)}</span></${it.key != null ? "button" : "div"}>`).join("")
     : `<div class="st-empty">${empty}</div>`;
 }
 function drawMonths() {
@@ -240,7 +240,7 @@ function drawCalendar() {
   for (let i = 1; i <= count; i++) {
     const key = `${STAT.month}-${String(i).padStart(2, "0")}`, d = cal[key];
     const tint = d?.games.length ? 18 + Math.round((d.seconds / max) * 57) : 0;
-    html += `<button class="cal-d${d ? " has" : ""}" data-day="${key}" style="--tint:${tint}%"${d ? ` data-tip="${esc(`${statShow("seconds", d.seconds)}・${statShow("deaths", d.deaths)}`)}"` : " disabled"}><span>${i}</span>${d?.clears.length ? `<em>${icon("check")}</em>` : ""}</button>`;
+    html += `<button class="cal-d${d ? " has" : ""}" data-day="${key}" style="--tint:${tint}%"${d ? ` data-tip="${esc(`${statShow("seconds", d.seconds)}${DOT}${statShow("deaths", d.deaths)}`)}"` : " disabled"}><span>${i}</span>${d?.clears.length ? `<em>${icon("check")}</em>` : ""}</button>`;
   }
   $("#st-cal").innerHTML = html + gap(42 - lead - count);
   $$("#st-cal .has").forEach((b) => {
@@ -253,7 +253,7 @@ function drawCalendar() {
 function drawDay() {
   const cal = STAT.data.calendar, d = cal[STAT.day], box = $("#st-day");
   $$("#st-cal .cal-d").forEach((b) => b.classList.toggle("on", b.dataset.day === STAT.day));
-  const row = (g) => `<button class="day-game" data-own="${g.owned_id ?? ""}" data-df="${g.df_id ?? ""}">${statThumb(g)}<span class="day-text"><span class="nm">${esc(g.title)}</span><span class="hint"><span${openTip(g)}>${g.seconds ? statShow("seconds", g.seconds) : "?"}</span>${g.deaths ? `・${statShow("deaths", g.deaths)}` : ""}</span></span>${g.cleared ? `<span class="done" data-tip="クリア" aria-label="クリア">${icon("check")}</span>` : ""}</button>`;
+  const row = (g) => `<button class="day-game" data-own="${g.owned_id ?? ""}" data-df="${g.df_id ?? ""}">${statThumb(g)}<span class="day-text"><span class="nm">${esc(g.title)}</span><span class="hint"><span${openTip(g)}>${g.seconds ? statShow("seconds", g.seconds) : "?"}</span>${g.deaths ? `${DOT}${statShow("deaths", g.deaths)}` : ""}</span></span>${g.cleared ? `<span class="done" data-tip="クリア" aria-label="クリア">${icon("check")}</span>` : ""}</button>`;
   const clear = (g) => `<button class="day-game" data-own="${g.owned_id ?? ""}" data-df="${g.df_id ?? ""}">${statThumb(g)}<span class="day-text"><span class="nm">${esc(g.title)}</span></span><span class="done" data-tip="クリア" aria-label="クリア">${icon("check")}</span></button>`;
   const same = (a, b) => (a.df_id ? a.df_id === b.df_id : a.owned_id != null && a.owned_id === b.owned_id);
   /** Beside the heading: what this day or month came to. */
@@ -476,7 +476,10 @@ async function takeFile(el, paths) {
   const row = { source: r.rows[0].source, name: g.name, df_id: g.df_id || null, title: g.title || g.name, author: "", note: g.note || r.rows[0].note };
   if (!await api("register", [row], S.state?.settings.register_mode || "move", r.works)) { S.taken = null; el.classList.remove("taking"); api("add_cancel", r.works); toast("今のゲームの追加が終わってから、もう一度追加してください", "error"); }
 }
-function openPack(id, part) {
+/** key: a pack, or a part of one ("clear/A-Side"), or an author ("au:Name"). */
+function openPack(key) {
+  if (isAuthor(key)) { openAuthor(key.slice(3)); return; }
+  const [id, part] = key.split("/");
   prefs.pack = id; if (part) prefs.packPart = { ...prefs.packPart, [id]: part };
   savePrefs(); show("packs");
 }
@@ -505,6 +508,16 @@ function packGet(tiers) {
   if (!gone && more) return { html: T("別バージョンを選ぶ") };
   return { done: !gone, html: gone ? T("残り{n}作品（非公開）", { n: gone }) : `${icon("check")}${T("すべて所持")}` };
 }
+/** The same as a button. label: said instead of the number, while there is something to fetch. */
+function packButton(tiers, attr, label = "") {
+  const r = packGet(tiers), whole = label && tiers.some((t) => t.keys.length || t.left.length);
+  return `<button class="btn small${whole ? " dl" : r.done ? " done" : ""}" ${attr}${r.done ? " disabled" : ""}>${whole ? `${icon("download")}${label}` : r.html}</button>`;
+}
+async function showPack(on, call, what) {
+  await api(call, what, on);
+  await refreshCatalog();
+  toast(on ? "カタログに表示しました" : "カタログから隠しました。ゲームはそのままです", "ok");
+}
 /** The "+3" of a pack goes away once the pack was looked at. Which games they are stays there until another pack is chosen. */
 function packSeen(p) {
   S.packNew[p.id] = p.added; p.added = [];
@@ -527,20 +540,19 @@ function paintPacks(first = false) {
   const part = p.parts.find((q) => q.name === prefs.packPart?.[p.id]) || p.parts[0], whole = p.parts.flatMap((q) => q.tiers), alone = p.parts.length === 1 && part.tiers.length === 1;
   if (p.added.length) packSeen(p);
   const fresh = S.packNew[p.id] || [];
-  const button = (tiers, attr) => { const r = packGet(tiers); return `<button class="btn small${r.done ? " done" : ""}" ${attr}${r.done ? " disabled" : ""}>${r.html}</button>`; };
-  body.innerHTML = `<div class="card pk-head${other ? " fresh-head" : ""}"><div class="pk-top"><h2><span data-no-i18n>${esc(p.name)}</span><small>${T("{n}作品", { n: p.of })}</small></h2><button class="btn small" id="fs-page">${icon("external")}元のリストを開く</button><button class="btn small dl" id="fs-all">${icon("download")}一括ダウンロード</button></div>
+  body.innerHTML = `<div class="card pk-head${other ? " fresh-head" : ""}"><div class="pk-top"><h2><span data-no-i18n>${esc(p.name)}</span><small>${T("{n}作品", { n: p.of })}</small></h2><button class="btn small" id="fs-page">${icon("external")}元のリストを開く</button><button class="btn small dl" id="fs-all">${icon("download")}全作品をダウンロード</button></div>
       <div class="pk-facts"><span>${icon("shelf")}${T("所持 {n}", { n: `${num(p.have)}/${num(p.of)}` })}</span><span class="ok">${icon("check")}${T("クリア {n}", { n: `${num(p.cleared)}/${num(p.of)}` })}</span>
         ${(PACK_NOTES[p.id] || []).map((x) => `<span class="hint">${x}</span>`).join("")}
         <label class="pk-show"><span>カタログに表示</span><input type="checkbox" class="switch" id="pk-show"${whole.some((t) => t.shown) ? " checked" : ""}></label></div>
       ${fresh.length ? `<div class="pk-note"><b>${T("最近リストに増えた作品（{n}）", { n: fresh.length })}</b> <span data-no-i18n>${fresh.map(esc).join(", ")}</span></div>` : ""}</div>
-    ${p.parts.length > 1 ? `<div class="fs-parts"><div class="seg" id="fs-parts" data-no-i18n>${p.parts.map((q) => `<button class="seg-btn${q === part ? " active" : ""}" data-p="${esc(q.name)}">${esc(q.name)}<small>${q.of}</small></button>`).join("")}</div>${button(part.tiers, `id="fs-part"`)}</div>` : ""}
-    ${part.tiers.map((t, i) => (!t.of ? "" : `${alone || part.tiers.length === 1 ? "" : `<div class="fs-tier"><h3 data-no-i18n>${esc(t.name)}</h3><span class="hint">${T("{n}作品", { n: t.of })}</span>${button([t], `data-tier="${i}"`)}</div>`}
+    ${p.parts.length > 1 ? `<div class="fs-parts"><div class="seg" id="fs-parts" data-no-i18n>${p.parts.map((q) => `<button class="seg-btn${q === part ? " active" : ""}" data-p="${esc(q.name)}">${esc(q.name)}<small>${q.of}</small></button>`).join("")}</div>${packButton(part.tiers, `id="fs-part"`)}</div>` : ""}
+    ${part.tiers.map((t, i) => (!t.of ? "" : `${alone || part.tiers.length === 1 ? "" : `<div class="fs-tier"><h3 data-no-i18n>${esc(t.name)}</h3><span class="hint">${T("{n}作品", { n: t.of })}</span>${packButton([t], `data-tier="${i}"`)}</div>`}
       <div class="rows tiles au-list pk-games">${t.games.map((g, n) => `<div class="drow${stateCls(g.marks)}${S.landed?.has(g.key) ? " landed" : ""}" role="button" tabindex="0" data-k="${esc(g.key)}" style="--i:${n}">${cardHtml({ pic: statThumb(g), name: g.title, marks: g.marks, owned: g.owned_id, r: g.rating, d: g.difficulty, by: g.authors.join(", "), warn: g.df_id ? "" : NODF })}</div>`).join("")}</div>`)).join("")}`;
   if (same) body.scrollTop = scroll;
   const go = (tiers, ...names) => openBulk([p.name, ...names].join(" "), tiers.flatMap((t) => t.keys), { tiers: tiers.map((t) => t.key) });
   $("#fs-page").onclick = () => api("open_url", p.page);
   $("#fs-all").onclick = () => go(whole);
-  $("#pk-show").onchange = async (e) => { const on = e.target.checked; await api("show_packs", [p.id], on); await refreshCatalog(); toast(on ? "カタログに表示しました" : "カタログから隠しました。ゲームはそのままです", "ok"); };
+  $("#pk-show").onchange = (e) => showPack(e.target.checked, "show_packs", [p.id]);
   $("#fs-part")?.addEventListener("click", () => go(part.tiers, part.name));
   $$("#fs-parts .seg-btn").forEach((b) => b.onclick = () => { prefs.packPart = { ...prefs.packPart, [p.id]: b.dataset.p }; savePrefs(); paintPacks(); });
   $$("[data-tier]", body).forEach((b) => b.onclick = () => { const t = part.tiers[Number(b.dataset.tier)]; go([t], ...(p.parts.length > 1 ? [part.name] : []), t.name); });
@@ -554,12 +566,12 @@ function bindCard(el, g, from) {
   el.oncontextmenu = (e) => { e.preventDefault(); showCtx(e.clientX, e.clientY, [{ head: g.title }, g.owned_id && { label: "カタログで見る", icon: "shelf", action: () => goStatGame(g.owned_id, g.df_id) }, g.df_id && { label: "Delicious Fruitの作品ページ", icon: "cherry", action: go }, !g.df_id && !g.page && AWAY[g.why] && { label: awayText(g), icon: AWAY[g.why][1], action: () => (g.why === "discord" ? copyText(g.url) : api("open_url", g.url)) }, g.page && { label: "Fangame Libraryのページ", icon: "external", action: () => api("open_url", g.page) }]); };
 }
 /** Many games at once: what comes by itself, what has to be fetched by hand, and whether there is room.
-    tiers: the parts of a pack, which the catalog shows then. tag: a tag the games get instead. */
-async function openBulk(name, keys, { tag = "", tiers = null } = {}) {
-  S.bulkAgain = () => openBulk(name, keys, { tag, tiers });
+    tiers: the parts of a pack, or author: whose games they are; the catalog shows them then. */
+async function openBulk(name, keys, { tiers = null, author = "" } = {}) {
+  S.bulkAgain = () => openBulk(name, keys, { tiers, author });
   const wait = setTimeout(() => openModal(["まとめてダウンロード", name], `<div class="empty">${spinner(true)}</div>`, "", "narrow"), 150);
   let r;
-  try { r = await api("bulk_plan", keys, tiers); } finally { clearTimeout(wait); }
+  try { r = await api("bulk_plan", keys, tiers, author); } finally { clearTimeout(wait); }
   const own = new Set(r.choices.filter((c) => !c.have).map((c) => c.options[0].key).filter(Boolean)), picked = new Set();
   const tall = (c) => c.options.length > 2 || c.options.reduce((n, o) => n + o.label.length, 0) > 14;
   r.choices.sort((a, b) => tall(b) - tall(a));  // those that need two lines side by side
@@ -585,11 +597,11 @@ async function openBulk(name, keys, { tag = "", tiers = null } = {}) {
   openModal(["まとめてダウンロード", name], `<div class="bk-sum"><div><b id="bk-n"></b><span>ダウンロードする作品</span></div><div><b id="bk-size"></b><span>サイズ（圧縮）</span></div><div id="bk-free"><b>${fmtSize(r.free)}</b><span>ディスクの空き</span></div></div>
     <div class="bad-text bk-tight" id="bk-tight" hidden></div>
     <div class="bk-top"><div class="hint">${[`<span id="bk-after"></span>`, any ? T("1作品ずつ順番にダウンロードして、カタログに追加します。途中で中止しても、終わった分は残ります。") : ""].filter(Boolean).join("<br>")}</div>
-    ${any ? `<label class="bk-fold"><span>${tiers ? "カタログにこのパックを表示する" : "作者名のタグを付ける"}</span><input type="checkbox" class="switch" id="bk-fold"${prefs.bulkFolder === false ? "" : " checked"}></label>` : ""}</div>
+    ${any ? `<label class="bk-fold"><span>${author ? "カタログにこの作者の作品を表示する" : "カタログにこのパックを表示する"}</span><input type="checkbox" class="switch" id="bk-fold"${prefs.bulkFolder === false ? "" : " checked"}></label>` : ""}</div>
     ${sections(kinds.slice(0, 2))}
     ${r.pages.length ? ask("info", T("この{n}作品は自動でダウンロードできません", { n: r.pages.length }), TAKE_NOTE, `<div class="bk-pages" id="bk-pages">${awayRows(r.pages)}</div>`) : ""}
     ${sections(kinds.slice(2))}`,
-    `<span></span><div style="display:flex;gap:8px"><button class="btn" data-close>${any ? "キャンセル" : "閉じる"}</button>${any ? `<button class="btn dl" id="bk-go"></button>` : ""}</div>`, r.choices.length + r.pages.length > 5 ? "bulk-box" : "bulk-box less");
+    `<span></span><div style="display:flex;gap:8px">${author ? `<button class="btn" id="bk-back">戻る</button>` : `<button class="btn" data-close>${any ? "キャンセル" : "閉じる"}</button>`}${any ? `<button class="btn dl" id="bk-go"></button>` : ""}</div>`, r.choices.length + r.pages.length > 5 ? "bulk-box" : "bulk-box less");
   const paint = () => {
     const bytes = size(), need = r.need + (bytes - r.size) * 2, tight = !!r.count && r.free < need, go = $("#bk-go");
     $("#bk-n").textContent = num(count());
@@ -629,11 +641,12 @@ async function openBulk(name, keys, { tag = "", tiers = null } = {}) {
   paint();
   if (r.pages.length) bindAway($("#bk-pages"), r.pages, paint);
   $$(".bk-choice").forEach(bindChoice);
+  $("#bk-back")?.addEventListener("click", () => openAuthor(author));
   $("#bk-fold")?.addEventListener("change", (e) => { prefs.bulkFolder = e.target.checked; savePrefs(); });
   $("#bk-go")?.addEventListener("click", async () => {
     const n = count(), put = prefs.bulkFolder !== false, again = r.choices.filter((c) => c.have || c.options.some((o) => o.done)).flatMap((c) => [c.key, `df:${c.df_id}`]), asked = new Set(r.choices.flatMap((c) => [c.key, ...c.options.map((o) => o.key)]));
     closeModal();
-    getBulk([...keys.filter((k) => !asked.has(k)), ...picked], n, name, put ? tag : "", put ? tiers : null, again);
+    getBulk([...keys.filter((k) => !asked.has(k)), ...picked], n, name, put ? tiers : null, again, put ? author : "");
   });
 }
 /** The name of the file an address or a path ends in, to compare two of them. "" when it does not end in one. */
@@ -642,10 +655,10 @@ const askVersion = (c, among) => new Promise((done) => {
   const box = openOver(["どのバージョンのファイルですか？", c.name], `<div class="ov-pick">${among.map((o, i) => `<button class="btn" data-i="${i}">${esc(T(o.label))}</button>`).join("")}</div>`, "", () => done(null));
   $$("[data-i]", box).forEach((b) => b.onclick = () => { done(among[Number(b.dataset.i)]); box.close_(); });
 });
-async function getBulk(keys, n, name, tag = "", tiers = null, again = null) {
+async function getBulk(keys, n, name, tiers = null, again = null, author = "") {
   if (S.download) { toast("ほかのダウンロードが終わるまでお待ちください", "error"); return; }
   onDownload({ state: "start", df_id: null, name: "", batch: { name, at: 1, of: n } });
-  if (await api("bulk_start", keys, name, tag, tiers, again).catch(() => null)) return;
+  if (await api("bulk_start", keys, name, tiers, again, author).catch(() => null)) return;
   endTask("download"); S.download = null; paintDownload();
 }
 

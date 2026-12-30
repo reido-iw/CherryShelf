@@ -402,14 +402,49 @@ def _run_unpacker(command: list[str], cancel) -> tuple[int, str]:
                 raise InterruptedError("cancelled")
 
 
-def extract_archive(archive: Path, dest: Path, cancel=None) -> None:
+class PasswordNeeded(RuntimeError):
+    """The archive has a password that is not known."""
+
+
+_PASSWORD = re.compile(r"(?<![a-z])pass(?:word)?\s*(?:[=:：]|\bis\b)\s*([^\s()\[\]/]+)", re.I)
+
+
+def published_passwords(*texts: str) -> list[str]:
+    """Passwords that makers write into the name or the link of their file: "(password=companion)Game.zip", "NAPG - password = napg.zip"."""
+    from urllib.parse import unquote_plus
+    out = []
+    for text in texts:
+        for found in _PASSWORD.findall(unquote_plus(text or "")):
+            out += [re.sub(r"\.(?:zip|7z|rar)$", "", found, flags=re.I), found]
+    return list(dict.fromkeys(out))
+
+
+def _unpack_with_password(archive: Path, dest: Path, passwords: list[str], cancel) -> None:
+    with open(archive, "rb") as file:
+        if file.read(2) == b"Ra":  # what is bundled cannot open these
+            raise RuntimeError("パスワード付きのrarには対応していません。7-Zipなどで展開してから追加してください")
+    for password in passwords if _SEVENZIP.is_file() else []:
+        code, message = _run_unpacker([str(_SEVENZIP), "x", "-y", "-bd", f"-p{password}", "-sccUTF-8", f"-o{dest}", str(archive)], cancel)
+        if code in (0, 1):
+            return
+        if "password" not in message.lower():
+            raise RuntimeError(" ".join(message.split())[:300] or "展開に失敗しました")
+    raise PasswordNeeded("パスワードが必要なファイルです")
+
+
+def extract_archive(archive: Path, dest: Path, cancel=None, passwords: list[str] | None = None) -> None:
+    """passwords: tried when the archive asks for one, after those in its own name."""
     dest.mkdir(parents=True, exist_ok=True)
+    passwords = list(dict.fromkeys([*published_passwords(archive.name), *(passwords or [])]))
     suffix = archive.suffix.lower()
     if suffix == ".zip":
         import zipfile
         try:
             with zipfile.ZipFile(archive) as bundle:
                 infos = bundle.infolist()
+                if any(info.flag_bits & 1 for info in infos):
+                    _unpack_with_password(archive, dest, passwords, cancel)
+                    return
                 for info, name in zip(infos, _zip_names(infos)):
                     if cancel is not None and cancel.is_set():
                         raise InterruptedError("cancelled")
@@ -427,12 +462,18 @@ def extract_archive(archive: Path, dest: Path, cancel=None) -> None:
             pass  # unusual compression: let bsdtar try
     if _SEVENZIP.is_file() and _is_7z(archive):
         code, message = _run_unpacker([str(_SEVENZIP), "x", "-y", "-bd", "-p", "-sccUTF-8", f"-o{dest}", str(archive)], cancel)
+        if code not in (0, 1) and "password" in message.lower():
+            _unpack_with_password(archive, dest, passwords, cancel)
+            return
         if code not in (0, 1):  # 1: done, with a warning
             raise RuntimeError(" ".join(message.split())[:300] or "展開に失敗しました")
         return
     if not _WIN_TAR.is_file():
         raise RuntimeError("この形式を展開するための tar.exe が Windows に見つかりません")
     code, message = _run_unpacker([str(_WIN_TAR), "-xf", str(archive), "-C", str(dest)], cancel)
+    if code != 0 and re.search(r"passphrase|password|encrypt", message, re.I):
+        _unpack_with_password(archive, dest, passwords, cancel)
+        return
     if code != 0 and not any(dest.iterdir()):
         raise RuntimeError((message or "展開に失敗しました")[:300])
 

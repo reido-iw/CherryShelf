@@ -150,7 +150,7 @@ const I18N_ROWS = [
   ["新しいバージョンに更新する", "Updating a game"],
   ["記録とメモ", "Records and notes"],
   ["<ul><li>まず、新しいバージョンを自分でダウンロードします（zipなどは展開しなくて大丈夫です）。</li><li>右の詳細の「新しいバージョンを入れる…」でそのファイルを選びます。今のバージョンは残り、セーブデータは確認してからコピーします。</li></ul>", "<ul><li>Download the new version yourself (it can stay a zip).</li><li>Choose the file with \"Install new version…\" in the details on the right. The old version stays, and saves are copied after you check them.</li></ul>"],
-  ["<ul><li>右の「クリア記録を付ける」でクリア日・デス・タイム・動画・クリア画面を残せます。</li><li>「デス」にマウスを乗せると、全セーブデータを合わせた総デスが出ます。</li><li>メモは自動で保存します。作者名の横の人型アイコンを押すと、その作者の作品を一覧で見られます。</li></ul>", "<ul><li>\"Add a clear record\" on the right keeps the date, deaths, time, video and clear screen.</li><li>Point at “Deaths” to see the total over all save data.</li><li>Notes are saved automatically. The person icon beside an author's name lists their games.</li></ul>"],
+  ["<ul><li>右の「クリア記録を付ける」でクリア日・デス・タイム・動画・クリア画面を残せます。</li><li>「デス」にマウスを乗せると、全セーブデータを合わせた総デスが出ます。</li><li>メモは自動で保存します。作者名の横の人型アイコンを押すと、その作者の作品を一覧で見られます。まとめてダウンロードしたり、パックと同じようにカタログに表示したりもできます。</li></ul>", "<ul><li>\"Add a clear record\" on the right keeps the date, deaths, time, video and clear screen.</li><li>Point at “Deaths” to see the total over all save data.</li><li>Notes are saved automatically. The person icon beside an author's name lists their games. There you can also download them together, or show them in the catalog like a pack.</li></ul>"],
   ["{n}枚", "{n}"],
   ["ゲーム中に{key}を押すと、ここに並びます。", "Press {key} in the game and your screenshots line up here."],
   ["このスクショを削除", "Delete this screenshot"],
@@ -389,13 +389,13 @@ const I18N_ROWS = [
   ["{name}の以前の保管庫", "Former storage of {name}"], ["Delicious Fruit未掲載の作品を表示する", "Show games that are not on DF"], ["オフにすると、カタログと「最近遊んだ」に出なくなります。登録と記録は残ります。", "When off, they are left out of the catalog and “Recently played”. The games and their records are kept."],
   ["Delicious Fruit未掲載の作品も入れる", "Include games that are not on DF"], ["オフにしても、すでに書き込んだ行は消えません", "Rows already written stay when this is turned off"],
   ["I Wanna Makerのステージは入れていません。", "I Wanna Maker stages are left out."],
-  ["一括ダウンロード", "Download all"],
+  ["全作品をダウンロード", "Download all games"],
   ["残り{n}作品（非公開）", "{n} left (private)"],
   ["どのバージョンで遊びますか？（{n}作品）", "Which version do you want to play? ({n} games)"],
   ["いくつでも選べます。選んでいない作品はダウンロードされません。", "Pick as many as you like. A game with nothing picked is not downloaded."], ["別バージョンを選ぶ", "Other versions"],
   ["持っている作品の別バージョン（{n}作品）", "Other versions of games you own ({n})"], ["欲しいものだけ選んでください。今あるバージョンはそのまま残ります。", "Pick only what you want. The version you have stays."],
-  ["が付いたバージョンは、そこからページを開き、ダウンロードしたファイルを枠にドロップしてください。", "opens the page of that version. Drop the downloaded file on the box."],
-  ["この{n}作品は自動でダウンロードできません", "These {n} do not download automatically"],
+  ["が付いたバージョンは、そこからページを開き、ダウンロードしたファイルを枠にドロップしてください。", "\u00a0opens the page of that version. Drop the downloaded file on the box."],
+  ["この{n}作品は自動でダウンロードできません", "Not downloaded automatically ({n})"],
   ["ファイルを作品の行にドロップすると、カタログに入ります。", "Drop the file on the row of the game to add it to the catalog."],
   ["どのバージョンのファイルですか？", "Which version is this file?"],
   ["この作品は非公開です", "This game is private"],
@@ -495,7 +495,7 @@ const I18N_ROWS = [
   ["例：「Medium」「100%」（自動で保存されます）", "e.g. “Medium”, “100%” (saved automatically)"],
   ["降順", "Descending"],
   // ---- marks and scores
-  ["クリア", "Clear"],
+  ["クリア", "Cleared"],
   ["お気に入り", "Favorite"],
   ["ブックマーク", "Bookmark"],
   ["{mark}に追加しました", "Added to {mark}"],
@@ -532,7 +532,7 @@ const I18N_ROWS = [
   ["ドロップして新しいバージョンとして入れる", "Drop to install as the new version"], ["「{name}」の新しいバージョンを入れる", "Install a new version of “{name}”"], ["この画面にファイルをドロップしても選べます。", "You can also drop the file on this window."],
   ["この2週間でリストに増えた作品：{n}", "New on the list in the last two weeks: {n}"],
   ["カタログにこのパックを表示する", "Show this pack in the catalog"],
-  ["作者名のタグを付ける", "Tag them with the author's name"],
+  ["カタログにこの作者の作品を表示する", "Show this author's games in the catalog"],
   ["Fangame Libraryのページ", "Fangame Library page"],
   ["配布元がファイルではなくページを返しました", "The download site answered with a page instead of the file"],
   ["ゲームを追加", "Add games"],
@@ -543,6 +543,7 @@ const I18N_ROWS = [
   ["まとめて起動", "Start all"],
   ["実フォルダ", "Real folders"],
   ["一覧に戻る", "Back to list"],
+  ["戻る", "Back"],
   ["カタログフォルダの中身をそのまま表示", "Show the catalog folder as it is on disk"],
   ["カタログの確認", "Check catalog"],
   ["消えたフォルダ・未登録のフォルダを探す", "Find missing and unregistered folders"],
@@ -593,7 +594,7 @@ const I18N_ROWS = [
   ["容量", "Size"],
   ["未プレイ", "Unplayed"],
   ["プレイ済み", "Played"],
-  ["未クリア", "Not cleared"],
+  ["未クリア", "Uncleared"],
   ["クリア済み", "Cleared"],
   ["要確認", "Check"],
   ["条件に合うゲームがありません", "No games match"],
@@ -720,7 +721,7 @@ const I18N_ROWS = [
   ["カタログフォルダにありますが、まだ登録されていません。", "In the catalog folder but not registered."],
   ["Delicious Fruitと照合しています…", "Matching with Delicious Fruit…"],
   ["Delicious Fruitのデータがまだありません。データの取得が終わってから追加すると、作品名で整理できます。", "There is no Delicious Fruit data yet. Add the games after the update to sort them by title."],
-  ["追加できないもの：", "Cannot be added:"],
+  ["追加できないもの：{names}", "Cannot be added: {names}"],
   ["追加できるゲームがありません", "No games to add"],
   ["Delicious Fruitで探す作品名（またはID）", "Title (or ID) to find on Delicious Fruit"],
   ["英語で書いてください（推奨）", "Please write in English (recommended)"],
@@ -734,7 +735,7 @@ const I18N_ROWS = [
   ["Delicious Fruitで探す", "Find on Delicious Fruit"],
   ["登録中 {i}/{n}：{name}", "Registering {i}/{n}: {name}"],
   ["{n}件を追加しました", "Added {n}"],
-  ["追加できなかったもの：", "Could not be added:"],
+  ["追加できなかったもの：\n{names}", "Could not be added:\n{names}"],
   ["ドロップして登録", "Drop to register"],
   ["ドロップしてカタログに登録", "Drop to add to the catalog"],
   ["ドロップして起動セットに追加", "Drop to add to the startup set"],
@@ -752,7 +753,7 @@ const I18N_ROWS = [
   ["作品を選ぶと、ここに表示されます", "Select a game to show it here"],
   ["ランダムに選ぶ", "Pick at random"],
   ["もう一度引く", "Draw again"],
-  ["別のバージョン", "Other version"],
+  ["別のバージョン", "Other versions"],
   ["別のバージョンを追加", "Add another version"],
   ["ダウンロード先を選ぶ", "Choose a download"],
   ["ダウンロードして追加", "Download and add"],
@@ -820,7 +821,7 @@ const I18N_ROWS = [
   ["「Delicious Fruitで投稿」を押すと、Delicious Fruitの作品ページがこの内容を入力した状態で開きます。", "“Post on Delicious Fruit” opens the game's Delicious Fruit page with this filled in."],
   ["Delicious Fruit側でCAPTCHA（ロボットでない確認）を済ませてから、そのページの送信ボタンを押してください。", "Complete the CAPTCHA (the “not a robot” check) there, then press that page's submit button."],
   ["Delicious Fruitにログインしていません。", "You are not logged in to Delicious Fruit."],
-  ["開いたページでログインすると書けます。", "Log in on the page that opens to post."],
+  ["開いたページでログインすると書けます。", " Log in on the page that opens to post."],
   ["下書きを消す", "Delete draft"],
   ["Delicious Fruitで投稿", "Post on Delicious Fruit"],
   ["下書きを保存しました", "Draft saved"],
@@ -834,9 +835,8 @@ const I18N_ROWS = [
   ["オートスプリッター・入力表示・録画ソフトなどを登録しておくと、ワンクリックでまとめて起動できます。", "Add your autosplitter, input display, recording software and so on to start them all with one click."],
   ["ゲームと一緒に起動", "Start with games"],
   ["カタログからゲームを起動したときにも起動します。起動済みのものは二重に起動しません。.lnk・.batも登録できます。", "Also starts them when you start a game from the catalog. Programs already running are not started twice. .lnk and .bat work too."],
-  ["起動：", "Started:"],
-  ["起動済み：", "Already running:"],
-  ["失敗：", "Failed:"],
+  ["起動：{names}", "Started: {names}"],
+  ["起動済み：{names}", "Already running: {names}"],
   ["有効なプログラムがありません", "No programs are switched on"],
   // ---- settings
   ["テーマ", "Theme"],
@@ -937,7 +937,10 @@ const I18N_ROWS = [
   ["フォルダが見つかりません", "Folder not found"],
   ["登録しようとしたフォルダの中に、カタログフォルダが入っています", "The catalog folder is inside the folder being added"],
   ["この形式を展開するための tar.exe が Windows に見つかりません", "Windows has no tar.exe to extract this format"],
-  ["展開に失敗しました", "Extraction failed"],
+  ["展開に失敗しました", "Extraction failed"], ["パスワードが必要なファイルです", "This file needs a password"],
+  ["パスワードを入力", "Enter the password"], ["パスワード", "Password"], ["パスワードが違います", "Wrong password"], ["展開する", "Unpack"],
+  ["この圧縮ファイルにはパスワードが付いています。配布ページや作者のコメントに書いてあることがあります。", "This archive has a password. It is often written on the download page or in the maker's comment."],
+  ["パスワード付きのrarには対応していません。7-Zipなどで展開してから追加してください", "RAR files with a password are not supported. Unpack it with a tool such as 7-Zip, then add the folder"],
   ["キーを読み取れません", "Cannot read the key"],
   ["ゲームの画面を取得できませんでした", "Could not capture the game screen"],
   ["ダウンロードが途中で切れました", "The download was cut off"],
@@ -971,7 +974,7 @@ const I18N_ROWS = [
   ["スプレッドシートを開き、上のメニューの<b>「拡張機能」→「Apps Script」</b>を押します。", "Open the spreadsheet and choose <b>Extensions → Apps Script</b> in its menu."],
   ["右上の<b>「デプロイ」→「デプロイを管理」</b>を押し、鉛筆のボタンを押します。<b>「バージョン」を「新バージョン」</b>にして「デプロイ」を押します。", "Click <b>Deploy → Manage deployments</b> at the top right, then the pencil. Set <b>Version to New version</b> and click Deploy."],
   ["貼り替えた", "Done"],
-  ["総デス　{n}", "Total deaths　{n}"],
+  ["総デス　{n}", "Total deaths: {n}"],
   ["年月日", "Year, month, day"],
   ["日月年", "Day, month, year"],
   ["月日年", "Month, day, year"],
@@ -989,7 +992,8 @@ const I18N_ROWS = [
   ["ダウンロード先がない", "No download"],
   ["起動するファイルを追加", "Add a file to start"],
   ["まとめてダウンロード", "Download all"],
-  ["全作品をダウンロード", "Download all games"],
+  ["作者のページを開く", "Open the author's page"],
+  ["パックと同じように、カタログの左側に表示します", "Shown at the left of the catalog, like a pack"],
   ["ダウンロードする作品", "Games to download"],
   ["サイズ（圧縮）", "Size (packed)"],
   ["ディスクの空き", "Free on the disk"],
@@ -1037,6 +1041,21 @@ const I18N_ROWS = [
   ["書き込めませんでした。デプロイの「アクセスできるユーザー」を「全員」にしてください", "Could not write. Set “Who has access” of the deployment to Anyone"],
   ["書き込めませんでした。デプロイの「アクセスできるユーザー」が「全員」になっているか確認してください", "Could not write. Check that “Who has access” of the deployment is Anyone"],
   ["Googleに接続できませんでした", "Could not reach Google"],
+  ["あとで", "Later"],
+  ["ダウンロードページ", "Download page"],
+  ["展開できませんでした", "Could not unpack"],
+  ["ほかのファイルも入っているフォルダなので、ごみ箱に入れられません", "The folder also holds other files, so it cannot go to the recycle bin"],
+  ["名前を入力してください", "Enter a name"],
+  ["このゲームはexeの隣にセーブを書くので、分ける必要はありません", "This game saves next to its exe, so there is no need to separate its saves"],
+  ["バックアップが見つかりません", "The backup was not found"],
+  ["日付は 2014、2014/5、2014/5/10 のどれかの形で入力してください", "Enter the date as 2014, 2014/5 or 2014/5/10"],
+  ["その日付はありません", "There is no such date"],
+  ["Delicious Fruitのリストを読めませんでした", "Could not read the lists of Delicious Fruit"],
+  ["配布データが大きすぎます", "The shared data is too large"],
+  ["配布データが途中で入れ替わりました（あとでもう一度試します）", "The shared data changed during the download (it is tried again later)"],
+  ["ダウンロードしたRuffleが正しいファイルではありませんでした", "The downloaded Ruffle is not the right file"],
+  ["ネットの接続を確認してください", "Please check your internet connection"],
+  ["接続できませんでした", "Could not connect"],
   ["Googleが混み合っています。しばらくしてからもう一度試します", "Google is busy. It is tried again later"],
   ["スクリプトのコードが、このCherry Shelfのものと違います。コードをコピーして貼り直し、「デプロイを管理」から新しいバージョンにしてください", "The script is not the one of this Cherry Shelf. Paste the code again and deploy a new version under Manage deployments"],
   ["書き込みたいスプレッドシートを開き、上のメニューの<b>「拡張機能」→「Apps Script」</b>を押します。", "Open the spreadsheet to write to and choose <b>Extensions → Apps Script</b> in its menu."],
@@ -1048,6 +1067,9 @@ const I18N_ROWS = [
 
 /* Messages with a part that varies (mostly from Python): [regex, english] with $1.. */
 const I18N_PATTERNS = [
+  [/^GitHubに確認できませんでした（(\d+)）$/, "Could not check GitHub ($1)"],
+  [/^Delicious Fruitに送れませんでした（(.+)）$/, "Could not send to Delicious Fruit ($1)"],
+  [/^Delicious Fruitから取得できませんでした（(.+)）$/, "Could not get this from Delicious Fruit ($1)"],
   [/^ウェブアプリが見つかりません（(\d+)）。URLを確認してください$/, "Web app not found ($1). Check the URL"],
   [/^配布データを取得できませんでした（(\d+)）$/, "Could not get the shared data ($1)"],
   [/^(.+) は他のアプリが使っています。別のキーを選んでください。$/, "$1 is used by another app. Choose another key."],
@@ -1057,11 +1079,15 @@ const I18N_PATTERNS = [
 const I18N = new Map();
 for (const [ja, en] of I18N_ROWS) I18N.set(ja, en);
 
+/** The signs between two pieces of text, and brackets around one. */
+const COLON = LANG === "ja" ? "：" : ": ", DOT = LANG === "ja" ? "・" : " · ", COMMA = LANG === "ja" ? "、" : ", ", GAP = LANG === "ja" ? "　" : "  ";
+const inBrackets = (text) => (LANG === "ja" ? `（${text}）` : ` (${text})`);
+
 /** Translate Japanese text with {name} parts filled in. In Japanese it only fills them in. */
 function T(ja, vars) {
   let s = LANG === "ja" ? ja : (I18N.get(ja) ?? ja);
   if (vars) s = s.replace(/\{(\w+)\}/g, (m, k) => (k in vars ? String(vars[k]) : m));
-  return s;
+  return LANG === "ja" || !vars ? s : s.replace(/(^|[^\d.,])1((?:<\/b>)? (?:new |save |catalog )?(?:game|death|file|rating|launch|mark|letter|tag|screenshot|clear record|hour|minute))(?:(?<=launch)es|s)\b/g, "$11$2");
 }
 
 /** One line of text as it sits in the page: whole, by a pattern, or "label：rest" by its label. */
@@ -1087,7 +1113,7 @@ if (LANG !== "ja") {
   const SKIP = ".comment, .reader, code, .t, .by, .copyable, .user, .tag, .path, .pt, .nm, .src-name, .rt, .ot, .lt b, [data-no-i18n], textarea, script, style";
   const ATTRS = ["placeholder", "data-tip", "title", "aria-label"];
   const done = new WeakMap();  // text node -> the text it was given, so it is not looked up again
-  const skipped = (el) => el && el.closest && el.closest(SKIP);
+  const skipped = (el) => el && el.closest && el.closest(SKIP) && !el.closest(".by > .badge");  // the badge beside an author is ours
   const doText = (node) => {
     if (done.get(node) === node.data || skipped(node.parentElement)) return;
     const out = trText(node.data);

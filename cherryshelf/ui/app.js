@@ -1,5 +1,11 @@
 "use strict";
 /* Cherry Shelf page script. Everything that touches files or the network goes through window.pywebview.api. */
+/* Changes to the look that can be taken back one by one: without its word here (and in style.css, [data-design~=…]) a part looks as in 1.1.
+   all: a sign of its own for "all"; facts: the numbers of a game without boxes, right on the play button; side: more room for the tags in the
+   catalog's left column; author: low boxes for the numbers of an author, so that there is room for the other names */
+const DESIGN = ["all", "facts", "side", "author"];
+const design = (part) => DESIGN.includes(part);
+document.documentElement.dataset.design = DESIGN.join(" ");
 
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
@@ -193,7 +199,7 @@ function toast(text, kind = "") {
 }
 async function copyText(text, label = "コピーしました") {
   await api("copy_text", text);
-  toast(`${T(label)}：${text.length > 60 ? text.slice(0, 60) + "…" : text}`, "ok");
+  toast(`${T(label)}${COLON}${text.length > 60 ? text.slice(0, 60) + "…" : text}`, "ok");
 }
 
 // ---------------------------------------------------------------- state
@@ -481,6 +487,25 @@ function openOver(title, body, foot = "", left = null) {
   el.onclick = (e) => { if (e.target === el && pressed === el) el.leave_(); };
   return el;
 }
+const baseName = (path) => path.split(/[\\/]/).pop();
+/** The password of an archive, or "" when the person has none. wrong: the one before did not open it. */
+function askPassword(name, wrong = false) {
+  return new Promise((resolve) => {
+    const el = openOver(["パスワードを入力", name], `<div class="field" style="border:0;padding-top:0"><input type="text" class="pw-in" maxlength="200" spellcheck="false" autocomplete="off" aria-label="パスワード"></div>
+      ${wrong ? `<div class="pw-wrong">パスワードが違います</div>` : ""}<div class="hint">この圧縮ファイルにはパスワードが付いています。配布ページや作者のコメントに書いてあることがあります。</div>`,
+      `<span></span><div style="display:flex;gap:8px"><button class="btn pw-no">キャンセル</button><button class="btn primary pw-ok" disabled>展開する</button></div>`, () => resolve(""));
+    const box = $(".pw-in", el), ok = $(".pw-ok", el), go = () => { if (box.value.trim()) { el.close_(); resolve(box.value.trim()); } };
+    box.oninput = () => { ok.disabled = !box.value.trim(); };
+    box.onkeydown = (e) => { if (e.key === "Enter") go(); };
+    ok.onclick = go; $(".pw-no", el).onclick = el.leave_;
+    askPassword.now = el; box.focus();
+  });
+}
+/** A download waits for a password. */
+async function onPassword(ev) {
+  if (ev.gone) { askPassword.now?.close_(); return; }
+  await callApi("password_give", [ev.token, await askPassword(ev.name, ev.wrong)]);
+}
 const overOpen = () => $(".modal.over:not(.ghost)");
 /** alert: two colours, only where records or save data are at stake. Other questions look like any dialog. */
 function confirmModal(title, html, okLabel = "OK", alert = false) {
@@ -532,7 +557,7 @@ const reportDrafts = {};  // what was typed stays until the app is closed
 function openReport(gameId, name) {
   const kept = reportDrafts[gameId] ||= { why: 0, text: "" };
   openModal(["修正・問題を報告", name || ""], `
-    <div class="field" style="border:0"><span class="label">種類</span><div class="tags" id="rp-why">${REPORT_WHY.map(([, l], i) => `<button class="tag${i === kept.why ? " on" : ""}" data-i="${i}">${l}</button>`).join("")}</div></div>
+    <div class="field" style="border:0"><span class="label">種類</span><div class="tags" id="rp-why">${REPORT_WHY.map(([, l], i) => `<button class="tag${i === kept.why ? " on" : ""}" data-i="${i}">${T(l)}</button>`).join("")}</div></div>
     <div class="field" style="border:0"><span class="label">内容</span><textarea class="in-english" id="rp-text" rows="6" maxlength="1950" placeholder="英語で書いてください（推奨）">${esc(kept.text)}</textarea>
       <div class="hint">Delicious Fruitの管理者が読みます。種類は英語にして先頭に付けます。</div></div>
     ${dfSendNote("Submit Report")}`, dfSendFoot, "wide");
@@ -761,7 +786,7 @@ async function imageAction(kind, url, name) {
   if (kind === "copy") { taskCard("image", T("画像を読み込んでいます…"), null); try { await api("copy_image", url); } finally { endTask("image"); } toast("画像をコピーしました", "ok"); }
   if (kind === "save") {
     taskCard("image", T("画像を保存しています…"), null);
-    try { toast(`${T("ダウンロードに保存しました")}：${(await api("save_image", url, name || "screenshot")).split("\\").pop()}`, "ok"); } finally { endTask("image"); }
+    try { toast(`${T("ダウンロードに保存しました")}${COLON}${(await api("save_image", url, name || "screenshot")).split("\\").pop()}`, "ok"); } finally { endTask("image"); }
   }
   if (kind === "url") copyText(url, "URLをコピーしました");
 }
@@ -805,6 +830,7 @@ window.csEvent = (ev) => {
     case "sync": onSync(ev); break;
     case "register": onRegister(ev); break;
     case "download": onDownload(ev); break;
+    case "password": onPassword(ev); break;
     case "account": onAccount(ev); break;
     case "shot": onShot(ev); break;
     case "thumbs": refreshCatalog(); break;
@@ -954,7 +980,7 @@ function renderSidebar() {
   $("#app-version").textContent = S.state?.version ? `v${S.state.version}` : "";
   const cleared = S.owned.filter((o) => (o.marks || []).includes("clear")).length;
   $("#side-stats").innerHTML = `<div><b>${S.owned.length}</b><span>所持</span></div><div><b>${cleared}</b><span>クリア</span></div>
-    <p data-tip="${esc(T("Delicious Fruitの作品データを取得した日時"))}"><span>作品データ</span><span data-no-i18n>${esc(fmtStamp(S.state?.df_synced_at, 16))}</span><span>更新</span></p>`;
+    <p data-tip="${esc(T("Delicious Fruitの作品データを取得した日時"))}"><span data-no-i18n>${LANG === "ja" ? "作品データ" : "Game lists updated"}</span><span data-no-i18n>${esc(fmtStamp(S.state?.df_synced_at, 16))}</span>${LANG === "ja" ? "<span>更新</span>" : ""}</p>`;
 }
 
 // ---------------------------------------------------------------- catalog
@@ -993,6 +1019,7 @@ function emptyDetail() {
 /* On the left stand the person's own tags (S.groups), which can stand in groups, and below them the packs shown in the catalog,
    with their parts under them (S.packTree). A game can have any number of tags; which packs it is in follows from their lists. */
 const isPack = (id) => String(id).startsWith("pk:");
+const isAuthor = (key) => key.startsWith("au:");  // the games of an author, shown like a pack
 const packNode = (id) => (S.packTree || []).find((n) => n.id === id);
 /** What the lists ask again and again, worked out once when the catalog was read: the tags of each game, the games of each tag. */
 function sortTags() {
@@ -1010,10 +1037,9 @@ function sortTags() {
 const tagsOf = (o) => S.tagsOf.get(o.id) || [];
 const untagged = (o) => !tagsOf(o).some((g) => !g.pack);
 function packMenu(n, g) {
-  const [id, part] = n.key.split("/");
-  return [{ label: "パックのページを開く", icon: "pack", action: () => openPack(id, part) },
+  return [{ label: isAuthor(n.key) ? "作者のページを開く" : "パックのページを開く", icon: isAuthor(n.key) ? "user" : "pack", action: () => openPack(n.key) },
     g && { label: "名前と色を変更", icon: "edit", action: () => editGroup(g) },
-    { label: "カタログに表示しない", icon: "close", action: async () => { await api("show_packs", [n.key], false); refreshCatalog(); } }];
+    { label: "カタログに表示しない", icon: "close", action: async () => { await (isAuthor(n.key) ? api("show_author", n.key.slice(3), false) : api("show_packs", [n.key], false)); refreshCatalog(); } }];
 }
 
 /** A tag and, for a group, every tag inside it, as ids. */
@@ -1092,7 +1118,7 @@ function paintGroups() {
   const marked = (k) => S.owned.filter((o) => (o.marks || []).includes(k)).length;
   const own = treeLines(shownGroups()), packs = own.filter((g) => g.pack);
   const rows = [
-    { id: "all", name: "すべて", color: "var(--accent)", count: S.owned.length },
+    { id: "all", name: "すべて", ...(design("all") ? { icon: "shelf", fixed: true } : { color: "var(--accent)" }), count: S.owned.length },
     { id: "updates", name: "更新あり", icon: "refresh", count: S.owned.filter((o) => o.update).length, hideEmpty: true },
     { id: "favorite", name: "お気に入り", icon: "heart", count: marked("favorite") },
     { id: "bookmark", name: "ブックマーク", icon: "bookmark", count: marked("bookmark") },
@@ -1102,9 +1128,9 @@ function paintGroups() {
     ...own.filter((g) => !g.pack),
     { id: "none", name: "タグなし", color: "var(--line-strong)", count: S.owned.filter(untagged).length },
     ...(packs.length ? [{ title: "パック" }, ...packs] : []),
-  ].filter((g) => !(g.hideEmpty && !g.count) && !(g.icon && !g.hideEmpty && !S.state?.account && (g.always ? !marked("clear") : !g.count)));
+  ].filter((g) => !(g.hideEmpty && !g.count) && !(g.icon && !g.fixed && !g.hideEmpty && !S.state?.account && (g.always ? !marked("clear") : !g.count)));
   const html = rows.map((g) => g.sep ? `<div class="group-sep"></div>` : g.title ? `<div class="groups-head packs-head"><span>${g.title}</span></div>` : `<div class="group${g.icon ? ` smart ${g.id}` : ""}${g.is_set ? " set" : ""}${g.depth ? " member" : ""}" data-id="${g.id}"${g.depth != null ? `${g.gid ? ` data-gid="${g.gid}" draggable="true"` : ""} style="--depth:${g.depth};--set:${esc((g.pack ? g : S.groups.find((x) => x.id === g.parent) || g).color)}"` : ""}>
-    ${(g.lines || []).map((l, i) => `<i class="tl ${l}" style="--i:${i}"></i>`).join("")}${g.kids ? `<button class="fold" aria-label="開く・閉じる">${icon("chevron")}</button>` : ""}${g.icon ? `<span class="gi">${icon(g.icon)}</span>` : g.pack ? (g.depth ? "" : `<span class="gi" style="color:${esc(g.color)}">${icon("pack")}</span>`) : `<span class="swatch" style="background:${esc(g.color)}"></span>`}<span class="name">${esc(g.name)}</span>${g.all ? `<span class="all" data-tip="全作品クリア">${icon("check")}</span>` : ""}<span class="n">${g.count}</span></div>`);
+    ${(g.lines || []).map((l, i) => `<i class="tl ${l}" style="--i:${i}"></i>`).join("")}${g.kids ? `<button class="fold" aria-label="開く・閉じる">${icon("chevron")}</button>` : ""}${g.icon ? `<span class="gi">${icon(g.icon)}</span>` : g.pack ? (g.depth ? "" : `<span class="gi" style="color:${esc(g.color)}">${icon(isAuthor(g.id.slice(3)) ? "user" : "pack")}</span>`) : `<span class="swatch" style="background:${esc(g.color)}"></span>`}<span class="name">${esc(g.name)}</span>${g.all ? `<span class="all" data-tip="全作品クリア">${icon("check")}</span>` : ""}<span class="n">${g.count}</span></div>`);
   // A row that says the same stays the same element: made anew under the pointer, it lost its grey for a moment.
   const list = $("#group-list"), old = new Map([...list.children].map((el) => [el.html_, el])), hold = document.createElement("template");
   const now = html.map((text) => {
@@ -1426,7 +1452,7 @@ function renderCatalog() {
     const tags = tagLabels(tagsOf(o).filter((g) => !g.pack && String(g.id) !== String(S.group)));
     const cleared = (o.marks || []).includes("clear");
     const warn = !o.exists ? `<span class="badge bad">フォルダなし</span>` : !o.exe_ok ? `<span class="badge warn">起動ファイルなし</span>`
-      : o.update ? `<span class="badge upd">${icon("refresh")}更新あり</span>` : "";
+      : o.update ? `<span class="badge upd">${icon("refresh")}${LANG === "ja" ? "更新あり" : "Update"}</span>` : "";
     const sc = scoresOf(o);
     const head = `<div class="drow crow${cleared ? " cleared" : ""}${S.selected === o.id ? " sel" : ""}${S.picked.has(o.id) ? " picked" : ""}" data-id="${o.id}" draggable="true" style="--i:${i}">`;
     const play = o.exists ? `<button class="btn play play-mini" data-play="${o.id}" data-tip="起動"${o.exe_ok ? "" : " disabled"}>${icon("play")}</button>` : "";
@@ -1566,12 +1592,13 @@ async function openUpdate(id, dropped = null) {
     const path = await api("choose_update_source", folder);
     if (path) take(path);
   };
-  const take = async (path) => {
+  const take = async (path, password = "") => {
     $("#modal-body").innerHTML = `<div class="hint">展開して中身を調べています…</div>`;
     $("#modal-foot").innerHTML = "";
     let plan;
-    try { plan = await api("update_prepare", id, path); }
+    try { plan = await api("update_prepare", id, path, password); }
     catch (_) { first(); return; }
+    if (plan.locked) { const text = await askPassword(baseName(path), !!password); if (text) take(path, text); else first(); return; }
     token = plan.token;
     review(plan);
   };
@@ -1690,7 +1717,7 @@ function onLaunched(ev) {
   if (ev.ok) S.running.add(ev.owned_id);
   launchOver(ev.owned_id);
   const name = gameName(ev.owned_id);
-  if (ev.ok) toast(T("{name} を起動しました", { name }) + (ev.patched ? `\n${T("パッチ")}：${ev.patched}` : ""), "ok");
+  if (ev.ok) toast(T("{name} を起動しました", { name }) + (ev.patched ? `\n${T("パッチ")}${COLON}${ev.patched}` : ""), "ok");
   else toast(T("{name} は起動してすぐに終了しました", { name }), "error");
   refreshCatalog();
 }
@@ -1891,13 +1918,13 @@ async function showOwnedDetail(id, animate = true) {
       <div class="d-col">
         <div class="section"><div class="section-title">クリア記録</div>
           ${rec.cleared_at ? `<div class="rec-box">${rec.shot && d.shots.some((x) => x.name === rec.shot) ? `<div class="my-shot rec-shot" data-shot="${esc(rec.shot)}"></div>` : ""}
-              <div class="rec-main"><b>${icon("check")}${fmtDate(rec.cleared_at)}</b><span>${[rec.deaths != null ? T("{n}デス", { n: num(rec.deaths) }) : "", esc(rec.time || "")].filter(Boolean).join(" ・ ")}</span></div>
+              <div class="rec-main"><b>${icon("check")}${fmtDate(rec.cleared_at)}</b><span>${[rec.deaths != null ? T("{n}デス", { n: num(rec.deaths) }) : "", esc(rec.time || "")].filter(Boolean).join(LANG === "ja" ? " ・ " : DOT)}</span></div>
               <div class="rec-btns">${rec.video ? `<button class="btn small" id="rec-video">${icon("external")}動画</button>` : ""}<button class="btn small ghost" id="rec-edit">${icon("edit")}編集</button></div></div>`
             : `<button class="btn small" id="rec-edit">${icon("check")}クリア記録を付ける</button>`}</div>
         <div class="section memo-section"><div class="section-title">メモ<span class="grow"></span><span id="d-memo-state"></span></div>
           <textarea id="d-memo" data-id="${id}" placeholder="例：「Medium」「100%」（自動で保存されます）">${esc(rec.memo || "")}</textarea></div>
         ${df && d.author_games?.length ? `<div class="section"><div class="section-title">同じ作者の作品<span class="grow"></span><button class="link-btn" id="d-author">${T("すべて見る（{n}）", { n: d.author_count + 1 })}</button></div>
-          <div class="mates">${d.author_games.map((g) => `<button class="mate${stateCls(g.marks)}" data-game="${g.id}" data-tip="${esc(g.name)}${g.owned ? `（${T("所持")}）` : ""}">${thumbHtml(dfThumb(g))}<span class="mt"><b class="nm">${esc(g.name)}</b><span class="ms">${heart(g.rating)}${star(g.difficulty)}</span></span></button>`).join("")}</div></div>` : ""}
+          <div class="mates">${d.author_games.map((g) => `<button class="mate${stateCls(g.marks)}" data-game="${g.id}" data-tip="${esc(g.name)}${g.owned ? inBrackets(T("所持")) : ""}">${thumbHtml(dfThumb(g))}<span class="mt"><b class="nm">${esc(g.name)}</b><span class="ms">${heart(g.rating)}${star(g.difficulty)}</span></span></button>`).join("")}</div></div>` : ""}
         <div class="section"><div class="section-title">${df ? "Delicious Fruitの作品" : "作品名と作者"}</div><div id="d-link"></div></div>
       </div>
       <div class="d-col">
@@ -1910,13 +1937,13 @@ async function showOwnedDetail(id, animate = true) {
           <div class="own-tags">${tagsOf(d).filter((g) => !g.pack).map((g) => `<span class="fold-tag${S.newTag === `${id} ${g.id}` ? " new" : ""}" style="--c:${esc(g.color)}"><span data-no-i18n>${esc(g.name)}</span><button data-untag="${g.id}" data-tip="外す">${icon("x")}</button></span>`).join("")}
             <button class="btn small" id="d-group">${icon("plus")}タグを付ける</button></div></div>
         ${tagsOf(d).some((g) => g.pack) ? `<div class="section"><div class="section-title">入っているパック</div>
-          <div class="own-tags">${tagsOf(d).filter((g) => g.pack).map((g) => `<button class="btn small in-pack" data-pack="${esc(g.id.slice(3))}" style="--c:${esc(g.color)}">${icon("pack")}<span data-no-i18n>${esc(g.name)}</span></button>`).join("")}</div></div>` : ""}
+          <div class="own-tags">${tagsOf(d).filter((g) => g.pack).map((g) => `<button class="btn small in-pack" data-pack="${esc(g.id.slice(3))}" style="--c:${esc(g.color)}">${icon(isAuthor(g.id.slice(3)) ? "user" : "pack")}<span data-no-i18n>${esc(g.name)}</span></button>`).join("")}</div></div>` : ""}
         ${d.exists ? `<div class="section"><div class="section-title">起動するファイル</div>
           ${d.exes.length ? `<div class="exe-list">${(d.starts.length ? d.starts : [""]).map((s, i) => `<div class="exe-pick"><select data-start="${esc(s)}">${CHOSEN}${(s && !d.exes.includes(s) ? [s, ...d.exes] : d.exes).filter((e) => e === s || !d.starts.includes(e)).map((e) => `<option${e === s ? " selected" : ""}>${esc(e)}</option>`).join("")}</select>
             ${d.starts.length > 1 ? `<button class="icon-btn small" data-unstart="${esc(s)}" data-tip="外す">${icon("x")}</button>` : ""}${i === Math.max(d.starts.length, 1) - 1 && d.starts.length && d.exes.some((e) => !d.starts.includes(e)) ? `<button class="icon-btn small framed" id="d-start-add" data-tip="起動するファイルを追加">${icon("plus")}</button>` : ""}</div>`).join("")}</div>` : `<div class="hint">遊べるファイルが見つかりません</div>`}
           ${d.url ? `<div class="path selectable" data-no-i18n>${esc(d.url)}</div>` : ""}
           ${d.opens ? `<div class="hint" style="margin-top:6px">いつものアプリで開きます。総プレイ時間は、ゲームの画面が前に出ている間だけ数えます。</div>` : d.flash ? `<div class="hint" style="margin-top:6px">${d.flash === "ruffle" ? "Ruffle（Flashの再生ソフト）で起動します" : "同じフォルダのFlash Playerで起動します"}</div>` : `<div class="exe-row"><span class="hint">${patchText}</span><button class="btn small" id="d-update" data-tip="ダウンロードした新しいバージョンを、セーブデータを引き継いで入れます">${icon("download")}新しいバージョンを入れる…</button></div>`}</div>` : ""}
-        <div class="section"><div class="section-title">場所<span class="grow"></span><span>${[d.disk ? fmtSize(d.disk) : "", `${T("追加日")} ${fmtDate(d.added_at)}`].filter(Boolean).join(" ・ ")}</span></div><div class="path">${esc(d.folder)}</div></div>
+        <div class="section"><div class="section-title">場所<span class="grow"></span><span>${[d.disk ? fmtSize(d.disk) : "", `${T("追加日")} ${fmtDate(d.added_at)}`].filter(Boolean).join(LANG === "ja" ? " ・ " : DOT)}</span></div><div class="path">${esc(d.folder)}</div></div>
         <div class="row danger-row">
           ${d.exists !== false && d.exe && !d.opens ? `<button class="btn small" id="d-saves">${icon("save")}セーブデータ</button>` : ""}
           <button class="btn small quiet" id="d-reset"${d.launches || d.play_seconds ? "" : " disabled"}>${icon("refresh")}プレイ記録をリセット</button>
@@ -1959,7 +1986,7 @@ async function showOwnedDetail(id, animate = true) {
     if (!paths.length) return;
     const r = await api("import_shots", id, paths);
     if (r.added) toast(T("{n}枚を取り込みました", { n: r.added }), "ok");
-    if (r.failed.length) toast(T("読み込めなかった画像：{names}", { names: r.failed.join("、") }), "error");
+    if (r.failed.length) toast(T("読み込めなかった画像：{names}", { names: r.failed.join(COMMA) }), "error");
     refreshCatalog();
   };
   $("#d-play")?.addEventListener("click", () => launch(id));
@@ -2019,7 +2046,7 @@ function fitHead() {
   head.style.minHeight = "";
   // then a lower button, and last a larger picture
   for (const [gap, rows, button, wide] of [[10, 3, 46, 46], [10, 2, 46, 46], [8, 2, 46, 46], [8, 1, 46, 46], [6, 1, 42, 46], [5, 1, 38, 46], [3, 1, 34, 46], [5, 1, 38, 49], [5, 1, 38, 52], [5, 1, 38, 55]]) {
-    head.classList.toggle("tight", button < 46); head.style.gap = `${gap}px`; head.style.setProperty("--play", `${button}px`);
+    head.classList.toggle("tight", button < 46); head.style.gap = `${gap}px`; head.style.setProperty("--gap", `${gap}px`); head.style.setProperty("--play", `${button}px`);
     top.style.gridTemplateColumns = wide > 46 ? `${wide}% minmax(0, 1fr)` : "";
     if (tags) tags.style.height = `${rows * 29 - 5}px`;
     if (head.offsetHeight <= pic.offsetHeight) break;
@@ -2130,13 +2157,14 @@ async function openAuthor(name) {
         <div class="au-names">${p.names.length > 1 ? `<span class="hint">名義</span>${p.names.map((n) => `<span class="tag">${esc(n)}${n !== name ? `<button class="au-x" data-split="${esc(n)}" data-tip="別の作者に戻す">${icon("x")}</button>` : ""}</span>`).join("")}` : ""}
           <button class="btn small ghost" id="au-add">${icon("plus")}別名義をまとめる</button></div></div></div>
     <div id="au-search" hidden><input type="search" id="au-q" placeholder="同じ作者の別の名前"><div id="au-res"></div></div>
-    <div class="au-bar"><b>作品一覧</b><button class="btn small" id="au-all">${icon("download")}全作品をダウンロード</button><div class="sorter"><select id="au-sort">${AUTHOR_SORTS.map(([k, a]) => `<option value="${k}">${a}</option>`).join("")}</select><button class="icon-btn dir-btn" id="au-dir"></button></div></div>
+    <div class="au-bar"><b>作品一覧</b><label class="pk-show" data-tip="パックと同じように、カタログの左側に表示します"><span>カタログに表示</span><input type="checkbox" class="switch" id="au-show"${p.shown ? " checked" : ""}></label>${packButton([p.get], `id="au-all"`, "全作品をダウンロード")}<div class="sorter"><select id="au-sort">${AUTHOR_SORTS.map(([k, a]) => `<option value="${k}">${a}</option>`).join("")}</select><button class="icon-btn dir-btn" id="au-dir"></button></div></div>
     <div class="rows tiles au-list" id="au-list"></div>`,
     `<div style="display:flex;gap:8px"><button class="btn" id="au-follow"></button><button class="btn ghost" id="au-copy">${icon("copy")}名前をコピー</button></div><button class="btn" id="au-close">閉じる</button>`, "author-box");
   const body = $("#modal-body");
   $("#au-close").onclick = closeModal;
   $("#au-copy").onclick = () => copyText(name);
-  $("#au-all").onclick = () => openBulk(name, games.map((g) => `df:${g.id}`), { tag: name });
+  $("#au-all").onclick = () => openBulk(name, p.get.keys, { author: name });
+  $("#au-show").onchange = (e) => showPack(e.target.checked, "show_author", name);
   let following = p.following;
   const paintFollow = () => {
     const b = $("#au-follow");
@@ -2172,7 +2200,7 @@ async function openAuthor(name) {
 function renderLink(id, df, d) {
   const box = $("#d-link");
   if (df) {
-    box.innerHTML = `<div class="linked"><button class="linked-go" id="d-linked">${thumbHtml(dfThumb(df))}<span class="lt"><b>${esc(df.name)}</b><span>${[esc(df.authors.join(", ")), fmtDate(df.release)].filter(Boolean).join("・")}</span></span></button>
+    box.innerHTML = `<div class="linked"><button class="linked-go" id="d-linked">${thumbHtml(dfThumb(df))}<span class="lt"><b>${esc(df.name)}</b><span>${[esc(df.authors.join(", ")), fmtDate(df.release)].filter(Boolean).join(DOT)}</span></span></button>
       <button class="btn small quiet" id="d-unlink">${icon("unlink")}外す</button></div>
       <div class="df-do"><button class="btn small" id="d-send-shot">${icon("camera")}スクショを提出…</button><button class="btn small" id="d-report">${icon("info")}修正・問題を報告…</button></div>`;
     $("#d-linked").onclick = () => openGame(df.id, { from: "catalog" });
@@ -2196,7 +2224,7 @@ function renderLink(id, df, d) {
   $("#d-lookup").value = o ? o.title : "";
   const lookup = async () => {
     const res = await api("df_lookup", $("#d-lookup").value);
-    $("#d-lookup-res").innerHTML = res.length ? res.map((c) => `<div class="pick-row"><div style="min-width:0"><b>${esc(c.name)}</b><div class="hint">${[esc(c.authors.join(", ")), fmtDate(c.date)].filter(Boolean).join("・")}</div></div><button class="btn small" data-pick="${c.id}">これにする</button></div>`).join("") : `<div class="hint" style="padding:6px 0">見つかりません</div>`;
+    $("#d-lookup-res").innerHTML = res.length ? res.map((c) => `<div class="pick-row"><div style="min-width:0"><b>${esc(c.name)}</b><div class="hint">${[esc(c.authors.join(", ")), fmtDate(c.date)].filter(Boolean).join(DOT)}</div></div><button class="btn small" data-pick="${c.id}">これにする</button></div>`).join("") : `<div class="hint" style="padding:6px 0">見つかりません</div>`;
     $$("[data-pick]", box).forEach((b) => b.onclick = async () => { await api("relink", id, Number(b.dataset.pick)); toast("Delicious Fruitの作品と紐づけました", "ok"); refreshCatalog(); });
   };
   $("#d-lookup-go").onclick = lookup;
@@ -2325,6 +2353,18 @@ async function addPaths(paths) {
   let r;
   try { r = await api("analyze_paths", paths); } catch (_) { if ($("#reg-wait", body)) closeModal(); return; }
   if (!$("#reg-wait", body)) { if (r.works.length) api("add_cancel", r.works); return; }  // closed meanwhile
+  for (const file of r.skipped.filter((s) => s.locked)) {
+    for (let wrong = false; ; wrong = true) {
+      const text = await askPassword(baseName(file.path), wrong);
+      if (!text) break;
+      const more = await api("analyze_paths", [file.path], text).catch(() => null);
+      if (!more) break;
+      if (more.skipped.some((s) => s.locked)) continue;
+      r.skipped = r.skipped.filter((s) => s !== file).concat(more.skipped); r.rows.push(...more.rows); r.works.push(...more.works);
+      break;
+    }
+    if (!$("#reg-wait", body)) { if (r.works.length) api("add_cancel", r.works); return; }
+  }
   showRegister(r);
 }
 
@@ -2348,7 +2388,7 @@ function showRegister(r, then = null) {
   const rows = r.rows;
   const body = openModal("ゲームを追加", `
     ${r.df_count ? "" : `<div class="warn-box">${icon("close")}<div>Delicious Fruitのデータがまだありません。データの取得が終わってから追加すると、作品名で整理できます。</div></div>`}
-    ${r.skipped.length ? `<div class="modal-note">追加できないもの：${r.skipped.map((s) => `${esc(s.path.split(/[\\/]/).pop())}（${esc(s.reason)}）`).join("、")}</div>` : ""}
+    ${r.skipped.length ? `<div class="modal-note">${T("追加できないもの：{names}", { names: r.skipped.map((s) => `${esc(s.path.split(/[\\/]/).pop())}${inBrackets(esc(T(s.reason)))}`).join(COMMA) })}</div>` : ""}
     <div id="reg-rows" data-mode="${mode}">${rows.map((row, i) => regRow(row, i)).join("") || `<div class="empty">追加できるゲームがありません</div>`}</div>`,
     `<div class="seg" id="reg-mode"><button class="seg-btn${mode === "move" ? " active" : ""}" data-v="move">移動</button><button class="seg-btn${mode === "copy" ? " active" : ""}" data-v="copy">コピー</button></div>
      <div style="display:flex;gap:8px"><button class="btn" data-close>キャンセル</button><button class="btn primary" id="reg-go"${rows.length ? "" : " disabled"}>${icon("plus")}追加</button></div>`);
@@ -2427,7 +2467,7 @@ function onRegister(ev) {
   if (ev.state === "done") {
     endTask("register"); S.taken?.(ev);
     if (ev.done.length) toast(T("{n}件を追加しました", { n: ev.done.length }), "ok");
-    if (ev.failed.length) toast(`追加できなかったもの：\n${ev.failed.map((f) => `${f.name}：${f.reason}`).join("\n")}`, "error");
+    if (ev.failed.length) toast(T("追加できなかったもの：\n{names}", { names: ev.failed.map((f) => `${f.name}${COLON}${T(f.reason)}`).join("\n") }), "error");
     if (prefs.hideNodf) toast("設定で、Delicious Fruit未掲載の作品はカタログに表示しないようになっています");
     refreshCatalog(); refreshState(); askStarts(ev.choose, true);
   }
@@ -2854,18 +2894,18 @@ async function openDownload(dfId) {
         <div class="om">${factSpans(o.label ? esc(T(o.label)) : "", esc(o.creator || ""), fmtDate(o.date), fmtSize(o.size))}${o.source === "old" ? `<span>${T("{name}の以前の保管庫", { name: FA_NAME })}</span>` : o.source === "df" ? `<span>Delicious Fruitのリンク</span>` : o.newer ? "<span>更新版</span>" : o.linked ? "" : `<span>${o.score != null ? T("名前の一致 {p}", { p: `<b class="${pctClass(o.score)} pct">${pct(o.score)}</b>` }) : "名前で一致"}</span>`}${o.extended && !o.linked ? "<span>別のバージョンかもしれません</span>" : ""}</div></div>
       ${linkBadge(o.kind)}</div>`;
   const best = opts.filter((o) => o.linked).length;  // these come first
-  const part = (o) => (o.version ? 1 : 0), heads = [`${icon("link")}Delicious Fruitと紐づけ済み`, `${icon("copy")}別のバージョン`];
-  const boxes = [0, 1].filter((k) => opts.some((o) => o.linked && part(o) === k)).sort((a, b) => opts.findIndex((o) => part(o) === a) - opts.findIndex((o) => part(o) === b));
+  const tied = (o) => o.linked && !o.version, rows = (which) => opts.map((o, i) => (which(o) ? optHtml(o, i) : "")).join("");
   const body = openModal(["ダウンロード", r.game.name], `
     ${opts.length ? `<div class="modal-note">「直リンク」は、ダウンロードからカタログへの追加まで自動です。</div>` : ""}
-    ${boxes.map((k) => `<div class="opt-best"><div class="opt-head">${heads[k]}</div>${opts.map((o, i) => (o.linked && part(o) === k ? optHtml(o, i) : "")).join("")}</div>`).join("")}
+    ${opts.some(tied) ? `<div class="opt-best"><div class="opt-head">${icon("link")}Delicious Fruitと紐づけ済み</div>${rows(tied)}</div>` : ""}
+    ${opts.some((o) => o.linked && o.version) ? `<div class="section-title">別のバージョン</div>${rows((o) => o.linked && o.version)}` : ""}
     ${best && opts.length > best ? `<div class="section-title">名前が似ているほかのファイル</div>` : ""}
     ${opts.length ? opts.slice(best).map((o, i) => optHtml(o, i + best)).join("")
     : `<div class="empty">ダウンロードできるファイルが見つかりませんでした</div>`}`,
     `<button class="btn ghost" id="dl-page"${opts.length ? "" : " disabled"}>${icon("external")}ページを開く</button>
      <div style="display:flex;gap:8px"><button class="btn" data-close>キャンセル</button><button class="btn dl" id="dl-go"${opts.length ? "" : " disabled"}></button></div>`, "narrow");
   const paint = () => {
-    $$(".opt", body).forEach((el, i) => { el.classList.toggle("sel", i === sel); $("input", el).checked = i === sel; });
+    $$(".opt", body).forEach((el) => { const on = Number(el.dataset.i) === sel; el.classList.toggle("sel", on); $("input", el).checked = on; });
     const o = opts[sel];
     $("#dl-page").disabled = !o;
     const taken = o?.kind === "direct" && S.download;  // one download at a time
@@ -2875,7 +2915,7 @@ async function openDownload(dfId) {
   };
   S.optPaint = () => { if (body.contains($("#modal .opt"))) paint(); };
   paint();
-  $$(".opt", body).forEach((el, i) => el.onclick = () => { sel = i; paint(); });
+  $$(".opt", body).forEach((el) => el.onclick = () => { sel = Number(el.dataset.i); paint(); });
   $("#dl-page").onclick = () => opts[sel] && api("open_url", opts[sel].page || opts[sel].url);
   $("#dl-go").onclick = async () => {
     const o = opts[sel];
@@ -2901,15 +2941,16 @@ function paintDownload() {
 }
 function onDownload(ev) {
   const cancel = () => api("download_cancel"), many = ev.batch;  // one of many (openBulk): the card counts them, and says how it went at the end
-  const say = (text, progress, sub) => { S.download = { id: ev.df_id, text }; taskCard("download", many ? `${many.name}　${many.at} / ${many.of}` : ev.name, progress, cancel, many && ev.name ? `${ev.name}　${sub}` : sub); paintDownload(); };
+  const say = (text, progress, sub) => { S.download = { id: ev.df_id, text }; taskCard("download", many ? `${many.name}${GAP}${many.at} / ${many.of}` : ev.name, progress, cancel, many && ev.name ? `${ev.name}${GAP}${sub}` : sub); paintDownload(); };
   if (ev.state === "batch") {
     endTask("download"); S.download = null; paintDownload(); gamesChanged();
     if (currentView() === "packs") renderPacks();
+    if (!$("#modal").hidden && $("#modal-box.author-box")) openAuthor($("#modal-title").textContent);
     const said = [T("「{name}」の{n}作品をカタログに追加しました", { name: ev.name, n: num(ev.done) })];
     if (ev.end === "full") said.push(T("ディスクの空きが少なくなったので止めました"));
     if (ev.end === "cancelled") said.push(T("残りは中止しました"));
     if (ev.end === "failed") said.push(T("ダウンロードが続けて失敗したので止めました。時間をおいてもう一度試してください"));
-    if (ev.failed.length) said.push(T("失敗：{names}", { names: ev.failed.slice(0, 5).join("、") + (ev.failed.length > 5 ? "…" : "") }));
+    if (ev.failed.length) said.push(T("失敗：{names}", { names: ev.failed.slice(0, 5).join(COMMA) + (ev.failed.length > 5 ? "…" : "") }));
     toast(said.join("\n"), ev.end === "done" && !ev.failed.length ? "ok" : ev.end === "cancelled" ? "info" : "error");
     askStarts(ev.choose);
     return;
@@ -2919,7 +2960,7 @@ function onDownload(ev) {
   if (ev.state === "progress") {
     const part = ev.total ? ev.received / ev.total : null;
     say(part == null ? T("ダウンロード中…") : T("ダウンロード中… {p}%", { p: Math.floor(part * 100) }), part,
-      `${fmtSize(ev.received)}${ev.total ? ` / ${fmtSize(ev.total)}` : ""}　${fmtSize(ev.speed)}/s`);
+      `${fmtSize(ev.received)}${ev.total ? ` / ${fmtSize(ev.total)}` : ""}${GAP}${fmtSize(ev.speed)}/s`);
   }
   if (ev.state === "unpack") say(T("展開しています…"), 1, T("展開しています…"));
   if (["done", "failed", "cancelled"].includes(ev.state)) {
@@ -2973,9 +3014,9 @@ const startupOpen = () => !$("#modal").hidden && $("#modal-box").classList.conta
 async function runStartup() {
   const r = await api("launch_startup_apps");
   const parts = [];
-  if (r.started.length) parts.push(`起動：${r.started.join("、")}`);
-  if (r.skipped.length) parts.push(`起動済み：${r.skipped.join("、")}`);
-  if (r.failed.length) parts.push(`失敗：${r.failed.join("、")}`);
+  if (r.started.length) parts.push(T("起動：{names}", { names: r.started.join(COMMA) }));
+  if (r.skipped.length) parts.push(T("起動済み：{names}", { names: r.skipped.join(COMMA) }));
+  if (r.failed.length) parts.push(T("失敗：{names}", { names: r.failed.join(COMMA) }));
   toast(parts.join("\n") || "有効なプログラムがありません", r.failed.length ? "error" : "ok");
 }
 
@@ -3057,7 +3098,7 @@ async function renderSettings() {
           : opt("ログインしていません", `<button class="btn primary small" id="st-login">${icon("login")}Delicious Fruitにログイン</button>`, "クリア・お気に入り・ブックマークを付けられます。パスワードは保存しません。"))
         + (S.state.pending_marks ? `<div class="hint"><b>${T("Delicious Fruitに未反映の変更：{n}件（接続できると自動で反映します）", { n: S.state.pending_marks })}</b></div>` : ""))
       + card("refresh", "データの更新",
-        opt("作品データ", `<button class="btn small" id="st-feed">最新にする</button>`, `${T("Delicious Fruit {n}作品", { n: st.df_count.toLocaleString() })}（${fmtDate(st.df_synced_at)}）<br>${T("{name} {n}件", { name: FA_NAME, n: st.fa_count.toLocaleString() })}（${fmtDate(st.fa_synced_at)}）`)
+        opt("作品データ", `<button class="btn small" id="st-feed">最新にする</button>`, `${T("Delicious Fruit {n}作品", { n: st.df_count.toLocaleString() })}${inBrackets(fmtDate(st.df_synced_at))}<br>${T("{name} {n}件", { name: FA_NAME, n: st.fa_count.toLocaleString() })}${inBrackets(fmtDate(st.fa_synced_at))}`)
         + `<div class="hint set-note">作品データと、カタログのゲームに更新がないかの確認は、自動で行います。各サイトに負担をかけないよう、GitHubに用意したデータをダウンロードします。</div>`)
       + card("globe", `<span data-no-i18n>言語 / Language</span>`,
         opt("表示する言語", `<div class="seg" id="st-lang">${LANGS.map(([k, label]) => `<button class="seg-btn${LANG === k ? " active" : ""}" data-v="${k}" data-no-i18n>${label}</button>`).join("")}</div>`)
@@ -3239,7 +3280,7 @@ function renderHelp() {
       ["新しいバージョンに更新する", t("<ul><li>まず、新しいバージョンを自分でダウンロードします（zipなどは展開しなくて大丈夫です）。</li><li>右の詳細の「新しいバージョンを入れる…」でそのファイルを選びます。今のバージョンは残り、セーブデータは確認してからコピーします。</li></ul>")],
     ]],
     ["record", "chart", "記録とセーブ", [
-      ["記録とメモ", t("<ul><li>右の「クリア記録を付ける」でクリア日・デス・タイム・動画・クリア画面を残せます。</li><li>「デス」にマウスを乗せると、全セーブデータを合わせた総デスが出ます。</li><li>メモは自動で保存します。作者名の横の人型アイコンを押すと、その作者の作品を一覧で見られます。</li></ul>")],
+      ["記録とメモ", t("<ul><li>右の「クリア記録を付ける」でクリア日・デス・タイム・動画・クリア画面を残せます。</li><li>「デス」にマウスを乗せると、全セーブデータを合わせた総デスが出ます。</li><li>メモは自動で保存します。作者名の横の人型アイコンを押すと、その作者の作品を一覧で見られます。まとめてダウンロードしたり、パックと同じようにカタログに表示したりもできます。</li></ul>")],
       ["統計とお知らせ", t("<ul><li>「統計」で、タイム・デス・クリアを年ごとに振り返れます。カレンダーの日付を押すと、その日に遊んだゲームが表示されます。</li><li>統計のタイムは、ゲーム内のタイムの合計です。読み取れないゲームは、クリア記録に書いたタイムか、総プレイ時間で数えます。カタログや統計のタイムにマウスを乗せると、総プレイ時間（起動していた時間）が出ます。</li><li>右上のベルに、カタログのゲームの更新、登録した作者・タグの新作、Cherry Shelfの新しいバージョンが届きます。作者は、作者の一覧画面からも登録できます。</li></ul>")],
       ["セーブデータ", t("<ul><li>起動前と終了後に、セーブデータを自動でバックアップします。右の詳細の「セーブデータ」から、好きな時点に戻せます。</li><li>保存先のフォルダ名がほかのゲームと重なるゲーム（GameMaker Studio製）は、最初に起動するときに、専用の保存先に分けるか選べます。</li></ul>")],
       ["スクリーンショット", t("<ul><li>ゲーム中に{key}で撮影します（設定で変更可）。最初の1枚がサムネイルになります。</li><li>画像を右クリックすると、好きな範囲を16:9に切り抜いて{yt}に保存したり、削除したりできます。</li></ul>")],
@@ -3464,6 +3505,7 @@ async function start() {
   ensureWallpaper();
   sendObsTheme();
   api("set_ui_bg", resolveTheme(loadTheme()).chrome).catch(() => {});
+  api("password_asked").then((ask) => ask && onPassword(ask), () => {});
   api("sync", true).catch(() => {});
   api("backup_auto", uiState()).catch(() => {});
   api("wiki_check", false).catch(() => {});

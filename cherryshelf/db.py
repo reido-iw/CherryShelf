@@ -868,7 +868,7 @@ class Database:
     # ---- backup --------------------------------------------------------------------
 
     # What the person made. The caches can be downloaded again and the login must stay out.
-    BACKUP_META = ("settings", "review_drafts", "df_liked", "wiki_ack", "wiki_updates", "author_aliases", "follows", "catalog_packs")
+    BACKUP_META = ("settings", "review_drafts", "df_liked", "wiki_ack", "wiki_updates", "author_aliases", "follows", "catalog_packs", "author_packs")
 
     def export_catalog(self) -> dict:
         with self.lock:

@@ -68,24 +68,37 @@ def download(url: str, folder: Path, progress=None, cancel=None, timeout: float 
     return target, server_date
 
 
-def fetch_and_unpack(url: str, staging_root: Path, progress=None, cancel=None) -> tuple[Path, Path, datetime | None]:
+def unpack(file: Path, work: Path, cancel=None, passwords=None) -> Path:
+    """The game folder that comes out of a downloaded file."""
+    unpacked = work / (Path(file.name).stem or "game")
+    if file.suffix.lower() in library.ARCHIVE_EXTS:
+        library.extract_archive(file, unpacked, cancel=cancel, passwords=passwords)
+    else:
+        unpacked.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(file), str(unpacked / file.name))
+    return library.extracted_root(unpacked)  # named after the archive's wrapper folder when it has one
+
+
+def fetch_and_unpack(url: str, staging_root: Path, progress=None, cancel=None, passwords=None, keep=False) -> tuple[Path, Path, datetime | None]:
     """Download url and unpack it. Return (temporary folder to delete later, game folder inside it,
-    when the server last changed the file, if it says)."""
+    when the server last changed the file, if it says).
+    keep: an archive whose password is not known stays, so that it is not fetched again: it is in the error (work, file, date)."""
     staging_root.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix="dl-", dir=staging_root))
     try:
         file, server_date = download(url, work / "file", progress=progress, cancel=cancel)
         if progress:
             progress(-1, None, 0)  # unpacking
-        unpacked = work / (Path(file.name).stem or "game")
-        if file.suffix.lower() in library.ARCHIVE_EXTS:
-            library.extract_archive(file, unpacked, cancel=cancel)
-        else:
-            unpacked.mkdir(parents=True, exist_ok=True)
-            shutil.move(str(file), str(unpacked / file.name))
-        root = library.extracted_root(unpacked)
-        # (the game folder is named after the archive's wrapper folder when it has one)
-        return work, root, server_date
-    except BaseException:
+        try:
+            return work, unpack(file, work, cancel, passwords), server_date
+        except library.PasswordNeeded as exc:
+            if not keep:
+                raise
+            exc.work, exc.file, exc.date = work, file, server_date
+            held = exc
+        raise held
+    except BaseException as exc:
+        if getattr(exc, "work", None):
+            raise
         shutil.rmtree(work, ignore_errors=True)
         raise

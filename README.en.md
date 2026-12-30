@@ -30,7 +30,9 @@ Log in to set clears, favorites and bookmarks. What you set while offline is sen
 
 ![The packs](docs/packs-en.webp)
 
-See the games of the FSR lists (Adventure, Needle, Avoidance, Sudoku, Precision), Avoidance Hall of Fame, Needle Hall of Fame, VocAvoidance, Beginner Fangame Festival and Monthly Avoidance Challenge, section by section. You can see how many you own and have cleared, and download the ones you are missing together. Where a game has ports or fixed versions, you choose the version.
+See the games of the FSR lists (Adventure, Needle, Avoidance, Sudoku, Precision), Avoidance Hall of Fame, Needle Hall of Fame, VocAvoidance, K2 Savage Mountain Challenge, K3 Storm Peak Challenge, Beginner Fangame Festival and Monthly Avoidance Challenge, section by section. You can see how many you own and have cleared, and download the ones you are missing together. Where a game has ports or fixed versions, you choose the version.
+
+On an author's page you can also download all of their games together, or show them in the catalog like a pack.
 
 ### Statistics
 
