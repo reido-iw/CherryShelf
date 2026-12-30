@@ -8,6 +8,7 @@ Delicious Fruit login (data/) and screenshots cannot slip into it.
 
 import argparse
 import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -36,7 +37,11 @@ def main() -> int:
             rel = path.relative_to(source)
             if rel.parts[0].lower() in PRIVATE or path.suffix in (".sqlite3", ".log"):
                 raise SystemExit(f"should not be in the release: {rel}")
-            z.write(path, Path("CherryShelf") / rel)
+            # The times are stored in UTC, so that the zip does not tell the time zone of this PC.
+            info = zipfile.ZipInfo.from_file(path, Path("CherryShelf") / rel)
+            info.date_time = time.gmtime(path.stat().st_mtime)[:6]
+            info.compress_type = zipfile.ZIP_DEFLATED
+            z.writestr(info, path.read_bytes(), compresslevel=9)
     print(f"{out} ({out.stat().st_size / 2**20:.1f} MB, {len(paths)} files)")
     return 0
 

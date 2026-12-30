@@ -18,6 +18,7 @@ import traceback
 import webbrowser
 from collections import deque
 from datetime import datetime, timedelta, timezone
+from functools import lru_cache
 from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import quote_plus, urlsplit
@@ -265,6 +266,11 @@ class DeathCounter:
 
     def session_deaths(self) -> int:
         return max(0, self.state["total"] - self.begin) if self.begin is not None else 0
+
+
+@lru_cache(maxsize=8192)
+def _host(url: str) -> str:
+    return re.sub(r"^www\.", "", urlsplit(url).hostname or "")
 
 
 class Api:
@@ -1507,16 +1513,20 @@ class Api:
                 out["pages"].append(self._page_row(game["id"], game["name"], "" if key in packs.private() and page == game.get("url") else page))
         return {**out, "have": have}
 
-    def _here(self) -> dict[str, int]:
+    def _here(self, read: dict | None = None) -> dict[str, int]:
         """{key (packs.key) of a game in the catalog: its id there}, and "name:<title>" for those that are not on DF."""
-        out = {}
-        for item in self._db.list_owned():
+        out, read = {}, read or self._read_for_packs()
+        for item in read["owned"]:
             for key in [*([f"fa:{item['fa_id']}"] if item.get("fa_id") else []), f"df:{item['df_id']}" if item.get("df_id") else f"name:{loose(item['title'])}"]:
                 out.setdefault(key, item["id"])
-        for key, entry in self._fa_only().items():
+        for key, entry in read["fa_only"].items():
             if there := out.get(f"name:{loose(self._fa_name(entry))}"):  # added by hand
                 out.setdefault(key, there)
         return out
+
+    def _read_for_packs(self) -> dict:
+        """What several steps of one answer look at: read once and handed on."""
+        return {"owned": self._db.list_owned(), "fa_only": self._fa_only()}
 
     def _fa_only(self) -> dict[str, dict]:
         """{"fa:<id>": entry} of the games in the packs that only Fangame Library has."""
@@ -1543,12 +1553,12 @@ class Api:
     @staticmethod
     def _page_row(df_id: int | None, name: str, page: str) -> dict:
         """why: "discord" (the address works only when it is pasted there), "page" or "none"."""
-        host = re.sub(r"^www\.", "", urlsplit(page).hostname or "")
+        host = _host(page)
         return {"df_id": df_id, "name": name, "url": page, "why": "discord" if host == "cdn.discordapp.com" else "page" if page else "none", "host": host}
 
-    def _pack_rows(self) -> dict[str, list[dict]]:
+    def _pack_rows(self, read: dict | None = None) -> dict[str, list[dict]]:
         """{pack: the rows (_rows) of its list}. The pack page and the dialog that downloads both count from this."""
-        return self._rows({p["id"]: [(f"{p['id']}/{part['name']}/{t['name']}", g) for part in p["parts"] for t in part["tiers"] for g in t["games"]] for p in packs.every()})
+        return self._rows({p["id"]: [(f"{p['id']}/{part['name']}/{t['name']}", g) for part in p["parts"] for t in part["tiers"] for g in t["games"]] for p in packs.every()}, read)
 
     def _author_rows(self, name: str) -> list[dict]:
         """The same for every game of an author, as if they were a pack."""
@@ -1556,12 +1566,13 @@ class Api:
         entries = [choices.get(f"df:{g['id']}") or {"df": g["id"]} for g in self._db.games_by_authors(self._aliases_of([name]))]
         return self._rows({"": [("", e) for e in entries]})[""]
 
-    def _rows(self, lists: dict[str, list[tuple[str, dict]]]) -> dict[str, list[dict]]:
+    def _rows(self, lists: dict[str, list[tuple[str, dict]]], read: dict | None = None) -> dict[str, list[dict]]:
         """For lists of (place, entry of packs.py) every entry once, with whether it is here ("owned"), comes by itself ("auto") and the page
         there is otherwise. "url": what a click opens. "tiers": the places in the list where it stands."""
-        links, here = self._db.fa_links(), self._here()
+        read = read or self._read_for_packs()
+        links, here = self._db.fa_links(), self._here(read)
         here = {**{main: here[other] for other, main in packs.twins().items() if other in here}, **here}
-        games = self._db.df_games_by_id({e["df"] for entries in lists.values() for _, e in entries if e.get("df")})
+        games = read["games"] if "games" in read else self._db.df_games_by_id({e["df"] for entries in lists.values() for _, e in entries if e.get("df")}, tags=False)
         direct = lambda urls: any(fa_api.link_kind(u) == "direct" for u in urls)
         page = lambda urls: next((u for u in urls if u.startswith("http")), "")
         out = {}
@@ -1580,7 +1591,7 @@ class Api:
                     name, auto = game["name"], bool(packs.old_file(game["id"]) or game["id"] in packs.extra_files())
                     urls = [*links.get(game["id"], ()), "" if entry.get("gone") else game.get("url") or "", *urls]
                 elif key.startswith("fa:"):
-                    there = self._db.fa_game(entry["fa"])
+                    there = read["fa_only"].get(key) or self._db.fa_game(entry["fa"])
                     urls, title, about = [there["url"] if there else "", *urls], self._fa_name(there) if there else "", (there or {}).get("page_url") or ""
                 else:
                     auto = bool(packs.old_file(key))
@@ -1798,18 +1809,19 @@ class Api:
         return [{**n, "of": len(n["games"]), "have": sum(g in here for g in n["games"]), "cleared": sum(g in cleared for g in n["games"]),
                  "games": [i for g in n["games"] for i in here.get(g, ())]} for n in nodes]
 
-    def _cleared_of(self, keys: set[str]) -> set[str]:
+    def _cleared_of(self, keys: set[str], read: dict | None = None) -> set[str]:
         """Those of these games (keys as in packs.tiers) that are cleared, here or on Delicious Fruit."""
         ours, keys = keys, keys | {k for k, main in packs.twins().items() if main in keys}
         records, df_ids = self._db.records(), [int(k[3:]) for k in keys if k.startswith("df:")]
-        tied = [item["df_id"] for item in self._db.list_owned() if item.get("df_id") and item.get("fa_id")]
+        owned = read["owned"] if read else self._db.list_owned()
+        tied = [item["df_id"] for item in owned if item.get("df_id") and item.get("fa_id")]
         done = {k for k, r in records.items() if r.get("cleared_at")} | {f"df:{i}" for i, marks in self._db.user_marks(tied).items() if "clear" in marks}
         out = {k for k in keys if (records.get(k) or {}).get("cleared_at")} | {f"df:{i}" for i, marks in self._db.user_marks(df_ids).items() if "clear" in marks}
-        for item in self._db.list_owned():
+        for item in owned:
             if item.get("fa_id") and f"df:{item.get('df_id')}" in done:
                 out.add(f"fa:{item['fa_id']}")
             if not item.get("df_id") and (records.get(self._db.record_key(item)) or {}).get("cleared_at"):
-                own = {f"fa:{item.get('fa_id')}", f"name:{loose(item['title'])}", *(k for k, e in self._fa_only().items() if loose(self._fa_name(e)) == loose(item["title"]))}
+                own = {f"fa:{item.get('fa_id')}", f"name:{loose(item['title'])}", *(k for k, e in (read["fa_only"] if read else self._fa_only()).items() if loose(self._fa_name(e)) == loose(item["title"]))}
                 out |= own
         return (out | {packs.twins()[k] for k in out if k in packs.twins()}) & ours
 
@@ -2947,9 +2959,9 @@ class Api:
     # ---- packs ---------------------------------------------------------------------------------
     # Lists that come with the program (packs.py), there to be downloaded together.
 
-    def _cards(self, lists: list[list[dict]]) -> list[list[dict]]:
+    def _cards(self, lists: list[list[dict]], read: dict) -> list[list[dict]]:
         """For lists of entries (packs.py) what is shown of each game."""
-        owned, records = self._db.list_owned(), self._db.records()
+        owned, records = read["owned"], self._db.records()
         by_key, by_title = {}, {}
         for o in owned:
             by_key.setdefault(f"df:{o['df_id']}" if o.get("df_id") else f"fa:{o.get('fa_id')}", o)
@@ -2957,8 +2969,9 @@ class Api:
                 by_key.setdefault(f"fa:{o['fa_id']}", o)
             if not o.get("df_id"):
                 by_title.setdefault(loose(o["title"]), o)
-        known = {g["id"]: g for g in self._decorate(list(self._db.df_games_by_id({e["df"] for entries in lists for e in entries if e.get("df")}).values()))}
-        fa_only, out = self._fa_only(), []
+        known = read["games"] = self._db.df_games_by_id({e["df"] for entries in lists for e in entries if e.get("df")}, tags=False)
+        self._decorate(list(known.values()))
+        fa_only, out = read["fa_only"], []
         for entries in lists:
             games = {}
             for entry in entries:
@@ -2982,9 +2995,10 @@ class Api:
     def packs(self) -> list[dict]:
         """Every game of a list has a card, also one that no site has."""
         tiers = [t for p in packs.every() for part in p["parts"] for t in part["tiers"]]
-        cards = iter(self._cards([t["games"] for t in tiers]))
-        rows, added, shown = self._pack_rows(), self._db.get_meta("packs_added") or {}, set(self._packs_shown())
-        cleared, out = self._cleared_of({k for keys in packs.tiers().values() for k in keys}), []
+        read = self._read_for_packs()
+        cards = iter(self._cards([t["games"] for t in tiers], read))  # leaves the games of the lists in read
+        rows, added, shown = self._pack_rows(read), self._db.get_meta("packs_added") or {}, set(self._packs_shown())
+        cleared, out = self._cleared_of({k for keys in packs.tiers().values() for k in keys}, read), []
         for p in packs.every():
             mine, parts = rows[p["id"]], []
             by_key = {r["key"]: r for r in mine}

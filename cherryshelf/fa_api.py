@@ -7,6 +7,7 @@ their archive copy without guessing by name.
 
 import json
 import re
+from functools import lru_cache
 from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
@@ -27,6 +28,7 @@ class FAError(RuntimeError):
     pass
 
 
+@lru_cache(maxsize=16384)  # the pack page asks for thousands of the same addresses each time
 def link_kind(url: str) -> str:
     """"direct" when the URL downloads the game itself, "external" for a page, "" for none."""
     url = (url or "").strip()

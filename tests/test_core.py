@@ -1551,6 +1551,26 @@ class SaveTests(unittest.TestCase):
         self.assertEqual(len(library.find_exes(Path(owned[0]["folder"]), "x")), 2)
         self.assertEqual([(c["id"], len(c["exes"])) for c in events[-1]["choose"]], [(owned[0]["id"], 2)])
 
+    def test_the_pack_page_reads_the_catalog_once(self):
+        db = self.api._db
+        with mock.patch.object(db, "list_owned", wraps=db.list_owned) as owned, mock.patch.object(db, "df_games_by_id", wraps=db.df_games_by_id) as games:
+            self.api.packs()
+        self.assertEqual((owned.call_count, games.call_count), (1, 1))
+
+    def test_the_zip_does_not_tell_the_time_zone(self):
+        import runpy
+        make = runpy.run_path(str(Path(__file__).resolve().parent.parent / "tools" / "make_release.py"))["main"]
+        there = self.dir / "built"
+        (there / "runtime").mkdir(parents=True)
+        for file in (there / "CherryShelf.exe", there / "runtime" / "a.dll"):
+            file.write_bytes(b"x")
+            os.utime(file, (1_767_225_600, 1_767_225_600))  # 2026-01-01 00:00 in UTC
+        with mock.patch.dict(make.__globals__, {"ROOT": self.dir}), mock.patch.object(sys, "argv", ["make_release.py", "--from", str(there)]), \
+                mock.patch("builtins.print"):
+            make()
+        with zipfile.ZipFile(next((self.dir / "dist").glob("*.zip"))) as z:
+            self.assertEqual({i.date_time for i in z.infolist()}, {(2026, 1, 1, 0, 0, 0)})
+
     def test_what_is_new_in_a_pack_is_told_once(self):
         self.api._db.set_meta("packs_added", {"ahof": {"df:1": "2026-12-28"}, "nhof": {"df:2": "2026-12-28"}})
         self.api.packs_seen("ahof")

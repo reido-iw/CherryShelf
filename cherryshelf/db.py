@@ -173,8 +173,12 @@ def _json(value, default):
         return default
 
 
-def _game_row(row) -> dict:
+def _game_row(row, tags: bool = True) -> dict:
+    """tags: False leaves them out, where many games are read and nobody looks at them."""
     game = dict(row)
+    if not tags:
+        game.pop("fa_tags", None)
+        game.pop("df_tags", None)
     game["authors"] = _json(game.get("authors"), [])
     for key in ("fa_tags", "fa_screenshots", "df_tags"):
         if key in game:
@@ -430,14 +434,14 @@ class Database:
             row = self.conn.execute(f"{self._GAME_SELECT} WHERE d.id = ?", (game_id,)).fetchone()
         return None if row is None else _game_row(row)
 
-    def df_games_by_id(self, ids) -> dict[int, dict]:
+    def df_games_by_id(self, ids, tags: bool = True) -> dict[int, dict]:
         """{id: the game as df_game gives it}: one look for many instead of one for each."""
         ids, found = list({int(i) for i in ids}), {}
         with self.lock:
             for start in range(0, len(ids), 500):
                 part = ids[start:start + 500]
                 for row in self.conn.execute(f"{self._GAME_SELECT} WHERE d.id IN ({','.join('?' * len(part))})", part):
-                    found[row["id"]] = _game_row(row)
+                    found[row["id"]] = _game_row(row, tags)
         return found
 
     def df_games_for_matching(self) -> list[tuple[int, str, str]]:
